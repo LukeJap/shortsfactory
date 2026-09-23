@@ -92,8 +92,13 @@ EMOJI_CAPTION_GAP_PX = 30
 
 # How close to the very top/bottom of the canvas (platform status bar /
 # like-comment-share UI rail) an auto-placed emoji is still allowed to sit.
+# Also the fallback content band when the caller has no source-band reading
+# (see render.py's content_band_y_px()) -- e.g. legacy render_settings.json.
 EMOJI_TOP_SAFE_Y = 200
 EMOJI_BOTTOM_SAFE_Y = 1660  # mirrors render.py's CAPTION_DRAG_MARGIN_BOTTOM floor
+
+# How far from each side edge an auto-placed emoji's left/right slot sits.
+EMOJI_SIDE_MARGIN_PX = 60
 
 # Matches the renderer's default caption anchor even for legacy callers that
 # do not provide the current render settings.
@@ -102,13 +107,20 @@ DEFAULT_CAPTION_ANCHOR_Y = CANVAS_HEIGHT - CAPTION_SAFE_MARGIN_BOTTOM
 
 def default_position_slots(
     caption_anchor_y: float | None = None,
+    content_band: tuple[float, float] | None = None,
 ) -> list[tuple[int, int]]:
     """
-    Build the default slot for new emoji events.
+    Build the four round-robin default slots for new emoji events.
 
-    A generated emoji is centered directly above the caption text. Different
-    emoji events are separated in time, so spatial round-robin variation only
-    made the default preview feel arbitrary and disconnected from subtitles.
+    Never centered: a generated emoji sits in one of the two side gutters
+    (left/right of the caption column) so it never covers a face or the
+    caption text. Vertically it is confined to content_band -- the sharp
+    source rectangle inside the 9:16 canvas (see render.py's
+    content_band_y_px()) -- falling back to the historical
+    EMOJI_TOP_SAFE_Y/EMOJI_BOTTOM_SAFE_Y range when the caller has no band
+    reading, so an emoji floating in the blurred fill never reads as a
+    mistake. If the caption text would collide with the band's bottom edge,
+    the band is pulled up to clear it.
     """
 
     anchor_y = (
@@ -116,18 +128,30 @@ def default_position_slots(
         if caption_anchor_y is not None
         else float(DEFAULT_CAPTION_ANCHOR_Y)
     )
-    emoji_x = (CANVAS_WIDTH - EMOJI_SIZE) // 2
-    emoji_y = round(
-        anchor_y
-        - CAPTION_TEXT_HEIGHT_ESTIMATE_PX
-        - EMOJI_CAPTION_GAP_PX
-        - EMOJI_SIZE
-    )
-    emoji_y = max(
-        EMOJI_TOP_SAFE_Y,
-        min(EMOJI_BOTTOM_SAFE_Y - EMOJI_SIZE, emoji_y),
-    )
-    return [(emoji_x, emoji_y)] * 4
+    top, bottom = content_band or (EMOJI_TOP_SAFE_Y, EMOJI_BOTTOM_SAFE_Y)
+    top = float(top)
+    bottom = float(bottom)
+
+    caption_top = anchor_y - CAPTION_TEXT_HEIGHT_ESTIMATE_PX - EMOJI_CAPTION_GAP_PX
+    bottom = min(bottom, caption_top)
+    if bottom < top:
+        bottom = top
+
+    left_x = EMOJI_SIDE_MARGIN_PX
+    right_x = CANVAS_WIDTH - EMOJI_SIZE - EMOJI_SIDE_MARGIN_PX
+
+    def clamp_y(value: float) -> int:
+        return round(max(top, min(bottom - EMOJI_SIZE, value)))
+
+    upper_y = clamp_y(top + (bottom - top) * 0.25 - EMOJI_SIZE // 2)
+    lower_y = clamp_y(top + (bottom - top) * 0.65 - EMOJI_SIZE // 2)
+
+    return [
+        (left_x, upper_y),
+        (right_x, lower_y),
+        (right_x, upper_y),
+        (left_x, lower_y),
+    ]
 
 
 def console_safe_text(
@@ -215,9 +239,10 @@ def emoji_fraction_to_pixel(
 def event_default_position_px(
     index: int,
     caption_anchor_y: float | None = None,
+    content_band: tuple[float, float] | None = None,
 ) -> tuple[int, int]:
 
-    slots = default_position_slots(caption_anchor_y)
+    slots = default_position_slots(caption_anchor_y, content_band)
     return slots[index % len(slots)]
 
 
@@ -524,6 +549,7 @@ def prepare_emoji_events(
                 "position_x": event.get("position_x"),
                 "position_y": event.get("position_y"),
                 "scale": event.get("scale", 1.0),
+                "origin": event.get("origin", ""),
             }
         )
 
@@ -676,23 +702,25 @@ def build_emoji_filter_complex(
         # - slowly floats upward
         # - tiny horizontal sway
         #
-        # No bouncing or duplicate layers.
+        # No bouncing or duplicate layers. A persistent emoji (origin ==
+        # "persistent", see make_captions.py's persistent-emoji injection)
+        # is a title-bar element pinned for the whole clip, not a reaction --
+        # it stays put rather than swaying/floating for its entire duration.
+        is_persistent = event.get("origin") == "persistent"
         local_time = (
             f"(t-{start})"
         )
 
         moving_x = (
             f"{x}"
-            f"+8*sin("
-            f"4*{local_time}"
-            f")"
+            if is_persistent
+            else f"{x}+8*sin(4*{local_time})"
         )
 
         moving_y = (
             f"{y}"
-            f"-22*"
-            f"({local_time}/"
-            f"{duration})"
+            if is_persistent
+            else f"{y}-22*({local_time}/{duration})"
         )
 
         filters.append(

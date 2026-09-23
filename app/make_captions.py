@@ -15,6 +15,7 @@ this file's own MARGIN_V -- see the comment on that constant below.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -44,11 +45,15 @@ except ImportError:
 
 try:
     from .emoji_overlay import (
+        coerce_emoji_fraction,
+        coerce_emoji_scale,
         emoji_pixel_to_fraction,
         event_default_position_px,
     )
 except ImportError:
     from emoji_overlay import (
+        coerce_emoji_fraction,
+        coerce_emoji_scale,
         emoji_pixel_to_fraction,
         event_default_position_px,
     )
@@ -59,6 +64,7 @@ try:
         OUTPUT_WIDTH,
         caption_anchor_y_px,
         clamp_caption_drag_position,
+        content_band_y_px,
     )
 except ImportError:
     from render import (
@@ -66,6 +72,7 @@ except ImportError:
         OUTPUT_WIDTH,
         caption_anchor_y_px,
         clamp_caption_drag_position,
+        content_band_y_px,
     )
 
 try:
@@ -341,6 +348,12 @@ MIN_EMOJI_EVENTS = 1
 MAX_EMOJI_EVENTS = 3
 MIN_EMOJI_SPACING_SECONDS = 4.5
 EMOJI_DURATION_SECONDS = 1.50
+
+# Coverage-guarantee defaults (profiles/signature.json's emoji_max_gap_seconds
+# / emoji_duration_seconds override these). Rather than a fixed event count,
+# the real floor is "never more than this many seconds without an emoji on
+# screen" -- see choose_emoji_events()'s `required` calculation.
+DEFAULT_EMOJI_MAX_GAP_SECONDS = 6.0
 
 # Neutral fallback used only when the dialogue contains no mapped
 # semantic emoji opportunity at all.
@@ -879,12 +892,55 @@ def find_emoji(words: list[dict]) -> dict:
     return {}
 
 
+def largest_emoji_gap_seconds(
+    events: list[dict],
+    clip_start: float,
+    clip_end: float,
+) -> float:
+    """
+    Largest stretch (seconds) with no emoji on screen, including the head
+    (clip start -> first event) and tail (last event -> clip end).
+
+    Ignores persistent events (origin == "persistent") -- pinned for the
+    whole clip, they don't count toward gap coverage (see
+    choose_emoji_events()'s persistent_emoji handling).
+    """
+
+    countable = sorted(
+        (event for event in events if event.get("origin") != "persistent"),
+        key=lambda event: float(event["start"]),
+    )
+
+    if clip_end <= clip_start:
+        return 0.0
+
+    if not countable:
+        return clip_end - clip_start
+
+    largest = float(countable[0]["start"]) - clip_start
+    previous_end = float(countable[0].get("end", countable[0]["start"]))
+
+    for event in countable[1:]:
+        largest = max(largest, float(event["start"]) - previous_end)
+        previous_end = max(
+            previous_end,
+            float(event.get("end", event["start"])),
+        )
+
+    largest = max(largest, clip_end - previous_end)
+    return max(0.0, largest)
+
+
 def choose_emoji_events(
     candidates: list[dict],
     words: list[dict],
     energy: str = DEFAULT_ENERGY,
     min_events: int | None = None,
     caption_anchor_y: float | None = None,
+    content_band: tuple[float, float] | None = None,
+    emoji_max_gap_seconds: float | None = None,
+    emoji_duration_seconds: float | None = None,
+    persistent_emoji: dict | None = None,
 ) -> list[dict]:
     """
     Pick a sparse, deterministic set of emoji moments.
@@ -893,17 +949,30 @@ def choose_emoji_events(
     - semantic keyword matches
     - avoid repeated emoji
     - spread moments across the Short
-    - target 1-3 total events
+    - never leave a gap wider than emoji_max_gap_seconds on screen
 
     min_events is a user-configured floor (from render_settings.json's
     min_emoji_events, 0 = no override / today's behavior) that can raise
     the effective ceiling above the energy tier's normal max if needed --
     a stronger, explicit request takes priority over the tier default.
+    emoji_max_gap_seconds (render_settings' key of the same name, default
+    DEFAULT_EMOJI_MAX_GAP_SECONDS) raises that same floor further when a
+    clip is long enough that even effective_min events would leave a gap
+    wider than the target -- the real requirement is coverage, not a count.
+    emoji_duration_seconds overrides how long each event stays on screen
+    (default EMOJI_DURATION_SECONDS).
 
-    caption_anchor_y (see render.py's caption_anchor_y_px()) keeps each
-    event's default position clear of wherever the caption currently
-    sits; pass None only when no render_settings is available (falls
-    back to the historical fixed position table).
+    caption_anchor_y (see render.py's caption_anchor_y_px()) and
+    content_band (see render.py's content_band_y_px()) keep each event's
+    default position clear of the caption and confined to the sharp source
+    picture; pass None for either only when no render_settings is
+    available (falls back to the historical fixed position table).
+
+    persistent_emoji (render_settings' "persistent_emoji" dict) adds one
+    extra event pinned for the clip's entire duration -- a title-bar
+    element, not a reaction, so it is exempt from the gap floor above,
+    from used-emoji de-dup, and from effective_max, and is appended after
+    every other selection/trim step.
     """
 
     if not words:
@@ -946,13 +1015,39 @@ def choose_emoji_events(
     else:
         target_count = max_emoji_events
 
-    effective_min = (
-        max(
-            MIN_EMOJI_EVENTS,
-            int(min_events),
-        )
-        if min_events
-        else MIN_EMOJI_EVENTS
+    emoji_duration = (
+        float(emoji_duration_seconds)
+        if emoji_duration_seconds
+        else EMOJI_DURATION_SECONDS
+    )
+    gap_target = (
+        float(emoji_max_gap_seconds)
+        if emoji_max_gap_seconds
+        else None
+    )
+    # MIN_EMOJI_SPACING_SECONDS must not exceed the gap target, or a tight
+    # gap requirement starves the filler loop below (it can never place two
+    # events closer together than the spacing floor, however small the gap
+    # target asks for).
+    spacing_seconds = (
+        min(MIN_EMOJI_SPACING_SECONDS, gap_target * 0.6)
+        if gap_target
+        else MIN_EMOJI_SPACING_SECONDS
+    )
+    # A count-based floor understates what a long clip needs -- "at least 3
+    # events" is not "never more than 6s without one" once the clip runs
+    # past ~18s. required is the number of evenly-spaced events that
+    # actually guarantees the gap target across the whole clip.
+    required = (
+        math.ceil(clip_duration / gap_target)
+        if gap_target and clip_duration > 0
+        else 0
+    )
+
+    effective_min = max(
+        MIN_EMOJI_EVENTS,
+        int(min_events) if min_events else 0,
+        required,
     )
     effective_max = max(
         max_emoji_events,
@@ -995,7 +1090,7 @@ def choose_emoji_events(
                     event["start"]
                 )
             )
-            < MIN_EMOJI_SPACING_SECONDS
+            < spacing_seconds
             for event in selected
         ):
             continue
@@ -1005,7 +1100,7 @@ def choose_emoji_events(
             "end": min(
                 clip_end,
                 start
-                + EMOJI_DURATION_SECONDS,
+                + emoji_duration,
             ),
             "emoji": emoji,
             "matched_word": candidate.get(
@@ -1030,6 +1125,7 @@ def choose_emoji_events(
         default_x, default_y = event_default_position_px(
             len(selected),
             caption_anchor_y,
+            content_band,
         )
         (
             event["position_x"],
@@ -1111,7 +1207,7 @@ def choose_emoji_events(
                         candidate_start
                         - float(event["start"])
                     )
-                    < MIN_EMOJI_SPACING_SECONDS
+                    < spacing_seconds
                     for event in selected
                 ):
                     continue
@@ -1119,6 +1215,7 @@ def choose_emoji_events(
                 fallback_x, fallback_y = event_default_position_px(
                     len(selected),
                     caption_anchor_y,
+                    content_band,
                 )
                 fallback_position_x, fallback_position_y = emoji_pixel_to_fraction(
                     fallback_x,
@@ -1131,7 +1228,7 @@ def choose_emoji_events(
                         "end": min(
                             clip_end,
                             candidate_start
-                            + EMOJI_DURATION_SECONDS,
+                            + emoji_duration,
                         ),
                         "emoji": FALLBACK_EMOJI_ROTATION[
                             rotation_index
@@ -1151,11 +1248,62 @@ def choose_emoji_events(
             # farther along the clip, still gets its own independent
             # chance rather than abandoning the whole fill.
 
-        selected.sort(
-            key=lambda event: event["start"]
-        )
+    selected.sort(
+        key=lambda event: event["start"]
+    )
 
-    return selected[:effective_max]
+    final_events = selected[:effective_max]
+
+    # Verify the gap, don't assume it -- the filler loop above can fail to
+    # close a gap (every nearby word already spoken for by the spacing
+    # floor), and that should be visible in the clip log rather than
+    # silently shipping a Short with a long emoji-free stretch.
+    if gap_target:
+        largest_gap = largest_emoji_gap_seconds(
+            final_events,
+            clip_start,
+            clip_end,
+        )
+        if largest_gap > gap_target:
+            print(
+                f"WARNING: emoji coverage gap {largest_gap:.1f}s exceeds "
+                f"target {gap_target:.1f}s "
+                f"(clip duration {clip_duration:.1f}s, "
+                f"{len(final_events)} event(s))."
+            )
+        else:
+            print(
+                f"Emoji coverage: largest gap {largest_gap:.1f}s "
+                f"(target <= {gap_target:.1f}s)."
+            )
+
+    # A persistent emoji is a title-bar element pinned for the clip's whole
+    # duration, not a reaction -- appended after every count/gap/dedup rule
+    # above, so it is never counted against effective_max, the gap floor, or
+    # used_emojis (a roaming emoji of the same glyph is still allowed).
+    if persistent_emoji and persistent_emoji.get("enabled"):
+        persistent_glyph = str(persistent_emoji.get("emoji", "")).strip()
+        if persistent_glyph:
+            final_events.append(
+                {
+                    "start": 0.0,
+                    "end": clip_duration,
+                    "emoji": persistent_glyph,
+                    "matched_word": "persistent",
+                    "origin": "persistent",
+                    "position_x": coerce_emoji_fraction(
+                        persistent_emoji.get("position_x", 0.5)
+                    ),
+                    "position_y": coerce_emoji_fraction(
+                        persistent_emoji.get("position_y", 0.1)
+                    ),
+                    "scale": coerce_emoji_scale(
+                        persistent_emoji.get("scale", 1.0)
+                    ),
+                }
+            )
+
+    return final_events
 
 
 EMOJI_POSITION_MERGE_TOLERANCE_SECONDS = 1.2
@@ -1835,12 +1983,42 @@ def main() -> int:
         except (TypeError, ValueError):
             min_emoji_events = 0
 
+        try:
+            emoji_max_gap_seconds = float(
+                render_settings.get(
+                    "emoji_max_gap_seconds",
+                    0,
+                )
+                or 0
+            ) or None
+        except (TypeError, ValueError):
+            emoji_max_gap_seconds = None
+
+        try:
+            emoji_duration_seconds = float(
+                render_settings.get(
+                    "emoji_duration_seconds",
+                    0,
+                )
+                or 0
+            ) or None
+        except (TypeError, ValueError):
+            emoji_duration_seconds = None
+
+        persistent_emoji = render_settings.get("persistent_emoji")
+        if not isinstance(persistent_emoji, dict):
+            persistent_emoji = None
+
         emoji_events = choose_emoji_events(
             emoji_candidates,
             words,
             edit_energy,
             min_emoji_events,
             caption_anchor_y_px(render_settings),
+            content_band_y_px(render_settings),
+            emoji_max_gap_seconds,
+            emoji_duration_seconds,
+            persistent_emoji,
         )
 
         previous_emoji_events = []

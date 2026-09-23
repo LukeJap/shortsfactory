@@ -1,0 +1,39 @@
+{
+  "name": "signature",
+  "created": "2026-09-23",
+
+  "fx_intensity": 200,
+  "visual_fx_strength": 75,
+  "auto_cut_aggression": 75,
+  "sfx_mode": "auto",
+  "sfx_intensity": 75,
+
+  "standard_video_speed": 1.65,
+  "standard_audio_pitch_semitones": 0.3,
+
+  "caption_position_y": 0.66,
+
+  "persistent_title": {
+    "x": 0.30,
+    "y": 0.24,
+    "width": 0.60,
+    "scale": 1.0,
+    "active": true
+  },
+
+  "persistent_emoji": {
+    "enabled": true,
+    "emoji": "😿",
+    "position_x": 0.769,
+    "position_y": 0.217,
+    "scale": 1.0
+  },
+
+  "emoji_enabled": true,
+  "emoji_max_gap_seconds": 6.0,
+  "emoji_duration_seconds": 3.0,
+  "emoji_placement": "sides",
+  "emoji_band": "content",
+
+  "music": null
+}

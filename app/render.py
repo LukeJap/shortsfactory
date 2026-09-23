@@ -195,6 +195,36 @@ def caption_anchor_y_px(render_settings: dict) -> float:
     return fraction_y * OUTPUT_HEIGHT
 
 
+def content_band_y_px(render_settings: dict) -> tuple[float, float] | None:
+    """(top, bottom) of the sharp source rectangle inside the 9:16 canvas, in
+    canvas pixels -- e.g. a 4:3 source composited with blurred fill above and
+    below has a much thinner content band than a 16:9 source does. Read from
+    "source_band_top_frac"/"source_band_bottom_frac" in render_settings,
+    written by render_base_video() from that render's own portrait_plan
+    *before* STEP 1 overwrites render_settings' content_x/y/width/height with
+    the full-canvas values every later stage actually composites against
+    (those describe the post-composite frame, not the sharp picture inside
+    it). Returns None when the fractions aren't present -- an older
+    render_settings.json, or no render yet this session -- so callers fall
+    back to their own historical safe-band constants instead of treating
+    "unknown" as "the whole canvas is sharp".
+    """
+
+    top_frac = render_settings.get("source_band_top_frac")
+    bottom_frac = render_settings.get("source_band_bottom_frac")
+
+    if top_frac is None or bottom_frac is None:
+        return None
+
+    try:
+        top_frac = float(top_frac)
+        bottom_frac = float(bottom_frac)
+    except (TypeError, ValueError):
+        return None
+
+    return (top_frac * OUTPUT_HEIGHT, bottom_frac * OUTPUT_HEIGHT)
+
+
 def caption_filter_fragment(
     captions_path: Path = CAPTIONS_PATH,
 ) -> str:
@@ -830,6 +860,21 @@ def render_base_video(
     portrait_plan = standard_portrait_framing_plan_for_video(source_video)
     settings = load_render_settings()
     fx_intensity = settings.get("fx_intensity", 1.0)
+
+    # Record the sharp source rectangle's y-band as canvas fractions *before*
+    # the overwrite below replaces content_x/y/width/height with the
+    # full-canvas values every later stage composites against. See
+    # content_band_y_px() -- this is the only place that band is still known.
+    plan_canvas_height = float(portrait_plan.get("canvas_height", OUTPUT_HEIGHT)) or float(
+        OUTPUT_HEIGHT
+    )
+    plan_content_y = float(portrait_plan.get("content_y", 0.0))
+    plan_content_height = float(portrait_plan.get("content_height", plan_canvas_height))
+    settings["source_band_top_frac"] = plan_content_y / plan_canvas_height
+    settings["source_band_bottom_frac"] = (
+        plan_content_y + plan_content_height
+    ) / plan_canvas_height
+
     settings["content_x"] = 0
     settings["content_y"] = 0
     settings["content_width"] = OUTPUT_WIDTH

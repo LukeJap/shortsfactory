@@ -2,8 +2,10 @@ from emoji_overlay import (
     CANVAS_HEIGHT,
     CANVAS_WIDTH,
     CAPTION_TEXT_HEIGHT_ESTIMATE_PX,
+    EMOJI_BOTTOM_SAFE_Y,
     EMOJI_CAPTION_GAP_PX,
     EMOJI_SIZE,
+    EMOJI_TOP_SAFE_Y,
     build_emoji_filter_complex,
     console_safe_text,
     coerce_emoji_fraction,
@@ -12,7 +14,11 @@ from emoji_overlay import (
     emoji_pixel_to_fraction,
     event_default_position_px,
 )
-from make_captions import apply_emoji_position_overrides, choose_emoji_events
+from make_captions import (
+    apply_emoji_position_overrides,
+    choose_emoji_events,
+    largest_emoji_gap_seconds,
+)
 
 
 def words_at(*starts_and_texts):
@@ -35,7 +41,7 @@ def test_coerce_emoji_fraction_clamps():
     assert coerce_emoji_fraction(0.4) == 0.4
 
 
-def test_pixel_fraction_round_trip_matches_centered_default_position():
+def test_pixel_fraction_round_trip_matches_default_position():
     x, y = event_default_position_px(0)
     fx, fy = emoji_pixel_to_fraction(x, y)
     px, py = emoji_fraction_to_pixel(fx, fy)
@@ -43,18 +49,113 @@ def test_pixel_fraction_round_trip_matches_centered_default_position():
     assert round(py) == y
 
 
-def test_event_default_position_stays_centered_above_captions():
+def test_default_position_slots_never_centered_and_alternates_sides():
     caption_anchor_y = 1320
     slots = default_position_slots(caption_anchor_y)
-    assert slots == [slots[0]] * 4
-    emoji_x, emoji_y = slots[0]
-    assert emoji_x == (CANVAS_WIDTH - EMOJI_SIZE) // 2
-    assert emoji_y + EMOJI_SIZE + EMOJI_CAPTION_GAP_PX == (
-        caption_anchor_y - CAPTION_TEXT_HEIGHT_ESTIMATE_PX
-    )
-    assert 0 <= emoji_y <= CANVAS_HEIGHT - EMOJI_SIZE
+    center_x = (CANVAS_WIDTH - EMOJI_SIZE) / 2
+
+    assert len(slots) == 4
+    for x, y in slots:
+        assert x != round(center_x)
+        assert abs(x - center_x) > EMOJI_SIZE / 2
+        assert EMOJI_TOP_SAFE_Y <= y <= EMOJI_BOTTOM_SAFE_Y - EMOJI_SIZE
+
+    # Round-robin alternates left/right on consecutive indices.
+    xs = [slot[0] for slot in slots]
+    assert xs[0] != xs[1]
+    assert xs[0] == xs[3]
+    assert xs[1] == xs[2]
+
     assert event_default_position_px(0, caption_anchor_y) == slots[0]
     assert event_default_position_px(4, caption_anchor_y) == slots[0]
+
+
+def test_default_position_slots_confined_to_content_band():
+    content_band = (400.0, 900.0)
+    slots = default_position_slots(None, content_band)
+    for x, y in slots:
+        assert 400.0 <= y <= 900.0 - EMOJI_SIZE
+
+
+def test_default_position_slots_pulls_band_up_to_clear_caption():
+    # A content band that would otherwise extend into the caption text zone
+    # gets its bottom edge clamped above the caption instead.
+    caption_anchor_y = 700.0
+    content_band = (0.0, 1900.0)
+    slots = default_position_slots(caption_anchor_y, content_band)
+    caption_top = caption_anchor_y - CAPTION_TEXT_HEIGHT_ESTIMATE_PX - EMOJI_CAPTION_GAP_PX
+    for _x, y in slots:
+        assert y + EMOJI_SIZE <= caption_top + 1  # +1 for rounding
+
+
+def test_largest_emoji_gap_seconds_head_and_tail():
+    events = [
+        {"start": 10.0, "end": 12.0},
+        {"start": 20.0, "end": 21.0},
+    ]
+    # head: 0 -> 10 = 10; middle: 12 -> 20 = 8; tail: 21 -> 30 = 9.
+    assert largest_emoji_gap_seconds(events, 0.0, 30.0) == 10.0
+
+
+def test_largest_emoji_gap_seconds_ignores_persistent_events():
+    events = [
+        {"start": 0.0, "end": 60.0, "origin": "persistent"},
+    ]
+    # The persistent event spans the whole clip but doesn't count -- with no
+    # countable events, the whole clip is one gap.
+    assert largest_emoji_gap_seconds(events, 0.0, 60.0) == 60.0
+
+
+def test_choose_emoji_events_gap_target_raises_event_count_for_long_clip():
+    words = [
+        {"word": f"w{i}", "start": float(i), "end": float(i) + 0.4}
+        for i in range(60)
+    ]
+    events = choose_emoji_events(
+        [],
+        words,
+        "PUNCHY",
+        emoji_max_gap_seconds=6.0,
+    )
+    # A 60s clip at a 6s gap target requires at least 10 events, well above
+    # the historical 1-3 event ceiling.
+    assert len(events) >= 10
+    assert largest_emoji_gap_seconds(events, 0.0, 60.0) <= 6.0 + 1e-6
+
+
+def test_choose_emoji_events_persistent_emoji_is_exempt_from_gap_and_count():
+    words = [
+        {"word": f"w{i}", "start": float(i), "end": float(i) + 0.4}
+        for i in range(10)
+    ]
+    events = choose_emoji_events(
+        [],
+        words,
+        "PUNCHY",
+        persistent_emoji={
+            "enabled": True,
+            "emoji": "\U0001f63f",
+            "position_x": 0.769,
+            "position_y": 0.217,
+        },
+    )
+    persistent = [e for e in events if e.get("origin") == "persistent"]
+    assert len(persistent) == 1
+    assert persistent[0]["start"] == 0.0
+    assert persistent[0]["position_x"] == 0.769
+    # Not counted toward the normal 1-3 event target.
+    assert len(events) - 1 <= 3
+
+
+def test_choose_emoji_events_no_persistent_emoji_when_disabled():
+    words = [{"word": "hi", "start": 1.0, "end": 1.4}]
+    events = choose_emoji_events(
+        [],
+        words,
+        "PUNCHY",
+        persistent_emoji={"enabled": False, "emoji": "\U0001f63f"},
+    )
+    assert not any(e.get("origin") == "persistent" for e in events)
 
 
 def test_emoji_filter_can_chain_after_caption_video_label():

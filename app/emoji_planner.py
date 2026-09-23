@@ -64,9 +64,9 @@ except ImportError:
     from visual_emphasis import load_render_settings
 
 try:
-    from .render import caption_anchor_y_px
+    from .render import caption_anchor_y_px, content_band_y_px
 except ImportError:
-    from render import caption_anchor_y_px
+    from render import caption_anchor_y_px, content_band_y_px
 
 try:
     from .pipeline_paths import EMOJI_EVENTS_PATH as DEFAULT_OUTPUT
@@ -360,13 +360,21 @@ def main() -> int:
         events = []
     else:
         candidates = build_emoji_candidates(words)
-        caption_anchor_y = caption_anchor_y_px(load_render_settings())
+        render_settings = load_render_settings()
+        caption_anchor_y = caption_anchor_y_px(render_settings)
+        persistent_emoji = render_settings.get("persistent_emoji")
+        if not isinstance(persistent_emoji, dict):
+            persistent_emoji = None
         events = choose_emoji_events(
             candidates,
             words,
             args.energy,
             args.min_events,
             caption_anchor_y,
+            content_band_y_px(render_settings),
+            render_settings.get("emoji_max_gap_seconds") or None,
+            render_settings.get("emoji_duration_seconds") or None,
+            persistent_emoji,
         )
 
     if args.editor_plan:

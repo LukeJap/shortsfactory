@@ -1,0 +1,639 @@
+r"""Phase A batch pipeline: one episode in, N finished Shorts out.
+
+Chains the two existing headless CLIs the GUI already drives as subprocesses
+-- app/analyze.py (clip discovery) and app/render.py (per-clip render) --
+over every ranked candidate clip from one episode, applying a single locked
+editing profile to every render. See docs/briefs/BRIEF_phaseA_batch_pipeline.md
+for the design rationale.
+
+    .\.venv\Scripts\python.exe tools\batch_shorts.py `
+        --source "input\s17e9b farmers market feud.mp4" `
+        --transcript "output\transcript_cache\6fe326....json" `
+        --profile profiles\default.json `
+        --max-clips 10 `
+        --out-dir batches\farmers_market_feud
+
+Runs strictly sequentially -- one render at a time, never in parallel.
+app/pipeline_paths.py pins every intermediate plan file (subtitles.json,
+sfx_plan.json, edit_plan.json, ...) to one fixed path under output/; two
+renders in flight at once would overwrite each other's plans mid-render.
+That's also fine on the merits: these renders are ffmpeg/GPU-bound and would
+contend for the same GPU anyway. Do not "optimize" this into parallelism
+without first giving render.py's pipeline stages a per-run output directory
+(the brief sketches an SHORTSFACTORY_OUTPUT_DIR env-var override).
+
+Failure policy is "degrade, never abort": one clip failing to render logs the
+error, marks that clip "failed" in batch.json, and the batch continues. A
+10-clip batch that produces 9 good Shorts is a good outcome.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+APP_DIR = ROOT / "app"
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+from render import timestamp_to_seconds  # noqa: E402  (needs APP_DIR on sys.path first)
+from visual_emphasis import write_render_settings  # noqa: E402
+from editor_asset_plan import (  # noqa: E402
+    load_editor_asset_plan,
+    save_editor_asset_plan,
+    set_editor_plan_context,
+)
+from persistent_title import (  # noqa: E402
+    set_persistent_title_on_plan,
+    set_persistent_title_transform_on_plan,
+)
+
+ANALYZE_SCRIPT = APP_DIR / "analyze.py"
+RENDER_SCRIPT = APP_DIR / "render.py"
+ANALYSIS_PATH = ROOT / "output" / "analysis.json"
+DEFAULT_PROFILE_PATH = ROOT / "profiles" / "default.json"
+
+# render.py always finishes a run at this fixed path (app/render.py's
+# CAPTION_OUTPUT_PATH) regardless of --source/--start/--end -- see
+# organize_rendered_output() (STEP 11), which leaves this one file in place
+# and archives every other intermediate into output/rendered/_components.
+RENDERED_OUTPUT_PATH = ROOT / "output" / "rendered" / "short1_captioned.mp4"
+
+# The rubric sub-scores app/analyze.py attaches to each candidate clip
+# (analyze.py's RUBRIC_FIELDS).
+RUBRIC_FIELDS = ("hook_strength", "self_contained", "payoff", "peak")
+
+# Keys of a profile dict that map onto output/render_settings.json, matching
+# what the GUI itself writes (app/gui_app/mixins/settings.py's
+# save_render_settings()) and what app/render.py actually reads. "music" has
+# no render_settings equivalent -- render.py's base pipeline has no music
+# stage at all (music_overlay.py only runs from the editor, after a base
+# render exists) -- so it is recorded in the profile/metadata for
+# traceability but not written here.
+RENDER_SETTINGS_KEYS = (
+    "fx_intensity",
+    "visual_fx_strength",
+    "auto_cut_aggression",
+    "sfx_mode",
+    "emoji_enabled",
+    "min_emoji_events",
+    "standard_video_speed",
+    "standard_audio_pitch_semitones",
+    "caption_position_y",
+    # Signature-style profile additions (see
+    # docs/briefs/brief-signature-style-profile.md). "sfx_intensity",
+    # "emoji_placement" and "emoji_band" are recorded here for traceability
+    # via profile_hash but are not read by any pipeline stage yet -- no
+    # sub-brief specified what a non-default value of any of the three
+    # should actually change, so wiring them up would be guessing at a
+    # spec that doesn't exist. emoji_max_gap_seconds/emoji_duration_seconds
+    # are read by make_captions.py's choose_emoji_events(); persistent_emoji
+    # likewise (a dict, passed straight through as JSON).
+    "sfx_intensity",
+    "emoji_max_gap_seconds",
+    "emoji_duration_seconds",
+    "emoji_placement",
+    "emoji_band",
+    "persistent_emoji",
+)
+
+PERSISTENT_TITLE_MAX_CHARACTERS = 24
+
+
+def log(message: str = "") -> None:
+    print(message, flush=True)
+
+
+# ---------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="ShortsFactory Phase A: one episode in, N finished Shorts out.",
+    )
+    parser.add_argument(
+        "--source",
+        required=True,
+        help="Path to the source episode video.",
+    )
+    parser.add_argument(
+        "--transcript",
+        required=True,
+        help=(
+            "Path to the episode's Whisper transcript JSON. Episode-level "
+            "transcription happens in the GUI, not in this CLI -- transcribe "
+            "once there, then batch."
+        ),
+    )
+    parser.add_argument(
+        "--profile",
+        default=str(DEFAULT_PROFILE_PATH),
+        help="Locked editing profile JSON, applied to every clip (default: profiles/default.json).",
+    )
+    parser.add_argument(
+        "--max-clips",
+        type=int,
+        default=10,
+        help="Number of ranked clip candidates to discover and render (default: 10).",
+    )
+    parser.add_argument(
+        "--out-dir",
+        default=None,
+        help="Where finished MP4s and metadata land (default: batches/<source-name>).",
+    )
+    return parser.parse_args(argv)
+
+
+def resolve_existing_path(value: str, flag: str) -> Path:
+    path = Path(value)
+    if not path.is_absolute():
+        path = ROOT / path
+    path = path.resolve()
+    if not path.exists():
+        raise SystemExit(f"{flag} does not exist: {path}")
+    return path
+
+
+def resolve_out_dir(value: str | None, source: Path) -> Path:
+    if value:
+        path = Path(value)
+        if not path.is_absolute():
+            path = ROOT / path
+        return path.resolve()
+    return ROOT / "batches" / slugify(source.stem)
+
+
+# ---------------------------------------------------------------------
+# Editing profile
+# ---------------------------------------------------------------------
+
+def load_profile(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise SystemExit(f"Editing profile not found: {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"Editing profile is not valid JSON: {path} ({exc})") from exc
+    if not isinstance(data, dict):
+        raise SystemExit(f"Editing profile must be a JSON object: {path}")
+    return data
+
+
+def profile_hash(profile: dict[str, Any]) -> str:
+    """Short, stable hash of the profile (independent of key order) so a
+    finished Short can always be traced back to the exact settings that
+    produced it."""
+    canonical = json.dumps(profile, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+
+
+def render_settings_payload(
+    profile: dict[str, Any],
+    *,
+    source: Path | None = None,
+    selection_start: float | None = None,
+    selection_end: float | None = None,
+) -> dict[str, Any]:
+    payload = {key: profile[key] for key in RENDER_SETTINGS_KEYS if key in profile}
+    if payload.get("caption_position_y") is None:
+        # Matches the GUI: only include a manual caption position when one
+        # is actually set, so the default falls back to render.py's own
+        # MarginV-based placement instead of an explicit None.
+        payload.pop("caption_position_y", None)
+
+    if source is not None and selection_start is not None and selection_end is not None:
+        # Lets render.py's STEP 2 (run_transcript_step -> source_transcript_
+        # selection) slice this clip's captions straight out of the
+        # episode-level transcript cache clip discovery already produced,
+        # instead of re-running Whisper on short1_base.mp4 for every clip in
+        # the batch. Without these three keys, source_transcript_selection()
+        # returns None on an empty "source_video" and silently falls back to
+        # a fresh transcription per clip -- it still works, just slower and
+        # ignoring the --transcript the batch was given.
+        payload["source_video"] = str(source)
+        payload["selection_start"] = selection_start
+        payload["selection_end"] = selection_end
+
+    return payload
+
+
+def apply_profile(
+    profile: dict[str, Any],
+    *,
+    source: Path | None = None,
+    selection_start: float | None = None,
+    selection_end: float | None = None,
+) -> None:
+    """Write output/render_settings.json from the locked profile plus this
+    clip's selection. The profile is the roadmap's "locked editing profile":
+    the same numbers applied before every render in the batch, reproducible
+    and recorded in each clip's metadata via profile_hash(). Reuses
+    visual_emphasis.write_render_settings so legacy-preset migration and
+    sfx_mode normalization stay identical to what the GUI itself writes.
+    """
+    write_render_settings(
+        render_settings_payload(
+            profile,
+            source=source,
+            selection_start=selection_start,
+            selection_end=selection_end,
+        )
+    )
+
+
+def truncate_title_for_persistent_display(
+    title: str,
+    max_chars: int = PERSISTENT_TITLE_MAX_CHARACTERS,
+) -> str:
+    """Cap a ranker-produced title for the persistent on-screen title layer.
+
+    MAX_TITLE_CHARACTERS (persistent_title.py) is 180 -- fine for the text
+    field, but it wraps badly at a profile's narrow persistent_title width.
+    The reference this profile matches uses a single word; ~24 characters
+    keeps a typical title to one short line. Falls back to a word boundary
+    rather than cutting mid-word.
+    """
+    title = " ".join(str(title or "").split())
+    if len(title) <= max_chars:
+        return title
+    truncated = title[:max_chars]
+    if " " in truncated:
+        truncated = truncated.rsplit(" ", 1)[0]
+    return truncated.rstrip()
+
+
+def apply_persistent_title(
+    profile: dict[str, Any],
+    *,
+    title: str,
+    source: Path,
+    selection_start: float,
+    selection_end: float,
+) -> None:
+    """Write output/editor_asset_plan.json's persistent_title block from this
+    clip's ranker title and the profile's transform, before invoking
+    render.py -- render.py reads persistent_title off exactly this plan at
+    the very start of its own main() (see persistent_title.py's
+    write_persistent_title_ass()). Unlike render_settings.json, this plan
+    isn't rewritten wholesale per clip by anything else in the batch path,
+    so it's cleared and reset explicitly every time: a profile with no
+    persistent_title (e.g. profiles/default.json) must not inherit a title
+    left over from a previous clip or profile in the same session, and a
+    stale SFX/EMOJI "clips" list from an earlier GUI session over this same
+    output/ directory must not leak into a batch render either.
+    """
+    plan = load_editor_asset_plan()
+    plan = set_editor_plan_context(
+        plan,
+        source,
+        selection_start,
+        selection_end,
+        clear_clips_on_change=True,
+    )
+
+    transform = profile.get("persistent_title")
+    display_title = ""
+    if isinstance(transform, dict) and transform.get("active", True):
+        display_title = truncate_title_for_persistent_display(title)
+
+    plan = set_persistent_title_on_plan(plan, display_title)
+    if display_title and isinstance(transform, dict):
+        plan = set_persistent_title_transform_on_plan(
+            plan,
+            x=transform.get("x"),
+            y=transform.get("y"),
+            width=transform.get("width"),
+            scale=transform.get("scale"),
+            active=True,
+        )
+    save_editor_asset_plan(plan)
+
+
+# ---------------------------------------------------------------------
+# Slugs
+# ---------------------------------------------------------------------
+
+def slugify(text: str, fallback: str = "clip") -> str:
+    text = re.sub(r"[^a-z0-9]+", "-", (text or "").strip().lower()).strip("-")
+    return text[:60] or fallback
+
+
+def unique_slug(base: str, used: set[str]) -> str:
+    if base not in used:
+        return base
+    for index in range(2, 1000):
+        candidate = f"{base}-{index}"
+        if candidate not in used:
+            return candidate
+    return f"{base}-{int(time.time())}"
+
+
+# ---------------------------------------------------------------------
+# Subprocess runners
+# ---------------------------------------------------------------------
+
+def stream_subprocess(cmd: list[str], log_path: Path) -> int:
+    """Run cmd, writing its merged stdout/stderr to log_path as it arrives
+    (so a long unattended run can be tailed), and return its exit code."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("w", encoding="utf-8") as log_file:
+        process = subprocess.Popen(
+            cmd,
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        assert process.stdout is not None
+        for line in process.stdout:
+            log_file.write(line)
+            log_file.flush()
+        process.wait()
+        return process.returncode
+
+
+def run_analyze(source: Path, transcript: Path, max_clips: int, log_path: Path) -> int:
+    cmd = [
+        sys.executable,
+        str(ANALYZE_SCRIPT),
+        "--video", str(source),
+        "--transcript", str(transcript),
+        "--clip-discovery-only",
+        "--max-clips", str(max_clips),
+    ]
+    return stream_subprocess(cmd, log_path)
+
+
+def run_render(source: Path, start: str, end: str, log_path: Path) -> int:
+    cmd = [
+        sys.executable,
+        str(RENDER_SCRIPT),
+        "--source", str(source),
+        "--start", start,
+        "--end", end,
+    ]
+    return stream_subprocess(cmd, log_path)
+
+
+# ---------------------------------------------------------------------
+# Candidate clips
+# ---------------------------------------------------------------------
+
+def load_candidates(max_clips: int) -> list[dict[str, Any]]:
+    if not ANALYSIS_PATH.exists():
+        raise SystemExit(f"Clip discovery did not produce {ANALYSIS_PATH}.")
+    data = json.loads(ANALYSIS_PATH.read_text(encoding="utf-8"))
+    candidates = data.get("analysis", {}).get("candidate_clips", [])
+    if not isinstance(candidates, list):
+        candidates = []
+    candidates = sorted(candidates, key=lambda c: c.get("score") or 0, reverse=True)
+    return candidates[:max_clips]
+
+
+def write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------------
+# Per-clip render
+# ---------------------------------------------------------------------
+
+def render_one_clip(
+    index: int,
+    total: int,
+    candidate: dict[str, Any],
+    source: Path,
+    out_dir: Path,
+    profile: dict[str, Any],
+    phash: str,
+    used_slugs: set[str],
+) -> dict[str, Any]:
+    title = str(candidate.get("title") or "").strip()
+    start = str(candidate.get("start_timestamp") or "").strip()
+    end = str(candidate.get("end_timestamp") or "").strip()
+    duration = candidate.get("duration_seconds")
+
+    display_title = title or f"clip {index}"
+    log(f"[{index}/{total}] rendering {start} -> {end} \"{display_title}\"")
+
+    slug = unique_slug(slugify(title) or f"clip-{index}", used_slugs)
+    used_slugs.add(slug)
+    stem = f"{index:02d}_{slug}"
+
+    dest_video = out_dir / f"{stem}.mp4"
+    dest_meta = out_dir / f"{stem}.json"
+    clip_log_path = out_dir / f"{stem}.log"
+
+    entry: dict[str, Any] = {
+        "index": index,
+        "slug": slug,
+        "title": candidate.get("title", ""),
+        "hook": candidate.get("hook", ""),
+        "score": candidate.get("score"),
+        "sub_scores": {field: candidate[field] for field in RUBRIC_FIELDS if field in candidate},
+        "start_timestamp": start,
+        "end_timestamp": end,
+        "duration_seconds": duration,
+        "source_video": source.name,
+        "profile_hash": phash,
+        "video": None,
+        "metadata": None,
+        "log": str(clip_log_path),
+        "render_seconds": None,
+        "status": "failed",
+        "error": None,
+    }
+
+    if not start or not end:
+        entry["error"] = "Candidate is missing start/end timestamps."
+        log(f"  FAILED: {entry['error']}")
+        return entry
+
+    selection_start = timestamp_to_seconds(start)
+    selection_end = timestamp_to_seconds(end)
+
+    try:
+        apply_profile(
+            profile,
+            source=source,
+            selection_start=selection_start,
+            selection_end=selection_end,
+        )
+    except Exception as exc:  # profile write must never crash the batch
+        entry["error"] = f"Could not write render_settings.json: {exc}"
+        log(f"  FAILED: {entry['error']}")
+        return entry
+
+    try:
+        apply_persistent_title(
+            profile,
+            title=candidate.get("title", ""),
+            source=source,
+            selection_start=selection_start,
+            selection_end=selection_end,
+        )
+    except Exception as exc:  # plan write must never crash the batch
+        entry["error"] = f"Could not write editor_asset_plan.json: {exc}"
+        log(f"  FAILED: {entry['error']}")
+        return entry
+
+    render_start = time.monotonic()
+    try:
+        returncode = run_render(source, start, end, clip_log_path)
+    except OSError as exc:
+        entry["render_seconds"] = round(time.monotonic() - render_start, 1)
+        entry["error"] = f"Could not launch render.py: {exc}"
+        log(f"  FAILED: {entry['error']}")
+        return entry
+    entry["render_seconds"] = round(time.monotonic() - render_start, 1)
+
+    if returncode != 0:
+        entry["error"] = f"render.py exited with code {returncode}; see {clip_log_path.name}"
+        log(f"  FAILED: {entry['error']}")
+        return entry
+
+    if not RENDERED_OUTPUT_PATH.exists():
+        entry["error"] = f"render.py reported success but no output at {RENDERED_OUTPUT_PATH}"
+        log(f"  FAILED: {entry['error']}")
+        return entry
+
+    try:
+        RENDERED_OUTPUT_PATH.replace(dest_video)
+    except OSError as exc:
+        entry["error"] = f"Could not move rendered clip to {dest_video}: {exc}"
+        log(f"  FAILED: {entry['error']}")
+        return entry
+
+    entry["status"] = "success"
+    entry["video"] = str(dest_video)
+    write_json(dest_meta, entry)
+    entry["metadata"] = str(dest_meta)
+
+    log(f"  OK ({entry['render_seconds']:.0f}s) -> {dest_video.name}")
+    return entry
+
+
+# ---------------------------------------------------------------------
+# Batch summary
+# ---------------------------------------------------------------------
+
+def write_batch_summary(
+    out_dir: Path,
+    args: argparse.Namespace,
+    source: Path,
+    transcript: Path,
+    profile_path: Path,
+    profile: dict[str, Any],
+    phash: str,
+    results: list[dict[str, Any]],
+    wall_clock_seconds: float,
+) -> Path:
+    succeeded = [r for r in results if r["status"] == "success"]
+    summary = {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "source_video": str(source),
+        "transcript": str(transcript),
+        "profile_path": str(profile_path),
+        "profile": profile,
+        "profile_hash": phash,
+        "max_clips": args.max_clips,
+        "out_dir": str(out_dir),
+        "wall_clock_seconds": round(wall_clock_seconds, 1),
+        "total_clips": len(results),
+        "succeeded": len(succeeded),
+        "failed": len(results) - len(succeeded),
+        "clips": results,
+    }
+    path = out_dir / "batch.json"
+    write_json(path, summary)
+    return path
+
+
+# ---------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+
+    source = resolve_existing_path(args.source, "--source")
+    transcript = resolve_existing_path(args.transcript, "--transcript")
+
+    profile_path = Path(args.profile)
+    if not profile_path.is_absolute():
+        profile_path = ROOT / profile_path
+    profile = load_profile(profile_path)
+    phash = profile_hash(profile)
+
+    out_dir = resolve_out_dir(args.out_dir, source)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    log("=== ShortsFactory Phase A batch ===")
+    log(f"Source: {source}")
+    log(f"Transcript: {transcript}")
+    log(f"Profile: {profile_path} ({phash})")
+    log(f"Output directory: {out_dir}")
+    log()
+
+    log("Running clip discovery...")
+    analyze_log = out_dir / "analyze.log"
+    returncode = run_analyze(source, transcript, args.max_clips, analyze_log)
+    if returncode != 0:
+        raise SystemExit(f"Clip discovery failed (exit {returncode}); see {analyze_log}")
+
+    candidates = load_candidates(args.max_clips)
+    if not candidates:
+        raise SystemExit("Clip discovery returned zero usable candidate clips.")
+
+    log(
+        f"{len(candidates)} candidate clip(s) ranked; rendering sequentially, "
+        "one at a time."
+    )
+    log()
+
+    used_slugs: set[str] = set()
+    results: list[dict[str, Any]] = []
+    batch_start = time.monotonic()
+
+    for index, candidate in enumerate(candidates, start=1):
+        results.append(
+            render_one_clip(
+                index,
+                len(candidates),
+                candidate,
+                source,
+                out_dir,
+                profile,
+                phash,
+                used_slugs,
+            )
+        )
+
+    wall_clock = time.monotonic() - batch_start
+    summary_path = write_batch_summary(
+        out_dir, args, source, transcript, profile_path, profile, phash, results, wall_clock,
+    )
+
+    succeeded = sum(1 for r in results if r["status"] == "success")
+    log()
+    log(f"Batch complete: {succeeded}/{len(results)} clip(s) rendered in {wall_clock / 60:.1f} min.")
+    log(f"Summary: {summary_path}")
+
+    return 0 if succeeded else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
