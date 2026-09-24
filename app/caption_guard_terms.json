@@ -1,0 +1,6 @@
+{
+  "_comment": "Round 5, item 4 (docs/briefs/brief-signature-style-round5.md). Terms here stop a render before caption burn-in -- not a style setting, kept out of profiles/ so it is never hashed into profile_hash or embedded in batch.json. Add a term as a plain lowercase word or short phrase; matching is whole-word and case-insensitive (see app/caption_term_guard.py). This file is never printed to a terminal by the guard itself.",
+  "terms": [
+    "nigger"
+  ]
+}

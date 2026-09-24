@@ -65,6 +65,11 @@ except ImportError:
     )
 
 try:
+    from .caption_term_guard import CaptionGuardViolation, check_caption_text
+except ImportError:
+    from caption_term_guard import CaptionGuardViolation, check_caption_text
+
+try:
     from .render import (
         CAPTION_SAFE_MARGIN_LEFT,
         CAPTION_SAFE_MARGIN_RIGHT,
@@ -2059,6 +2064,17 @@ def main() -> int:
             "emoji plan for this clip."
         )
 
+    # Round 5, item 4: identifies the clip in a caption-guard abort message
+    # without needing this headless, per-process script to be told its own
+    # clip's slug/title -- source_video + the selection window (both
+    # already in render_settings.json for every render path) is unique
+    # enough, and safe to print (it's a timestamp range, not caption text).
+    clip_label = (
+        f"{render_settings.get('source_video', '?')} "
+        f"[{render_settings.get('selection_start', '?')}"
+        f"-{render_settings.get('selection_end', '?')}]"
+    )
+
     events = []
     emoji_candidates = []
     caption_emphasis_events = []
@@ -2078,6 +2094,21 @@ def main() -> int:
 
         start = float(group[0]["start"])
         end = float(group[-1]["end"])
+
+        # Round 5, item 4: checked against the plain transcript text for
+        # this cue, before any ASS/karaoke markup is built around it and
+        # before anything is written to captions.ass -- the earliest point
+        # in this file with the cue's actual on-screen words.
+        try:
+            check_caption_text(
+                " ".join(str(word.get("word", "")) for word in group),
+                clip_label=clip_label,
+                cue_start=start,
+                cue_end=end,
+            )
+        except CaptionGuardViolation as exc:
+            print(f"FATAL: {exc}")
+            return 1
 
         # --------------------------------------------------------
         # TRUE KARAOKE HIGHLIGHTING
