@@ -785,7 +785,7 @@ def test_titling_pass_applies_grounded_titles_and_rejects_generic_ones(monkeypat
             "selections": [
                 {
                     "window_id": "W001",
-                    "title": "The booth rental agreement",
+                    "title": "Who rents the booth?",
                     "hook": "You both signed it",
                 },
                 {"window_id": "W002", "title": "In this episode, a snack", "hook": "Wait for it"},
@@ -800,16 +800,20 @@ def test_titling_pass_applies_grounded_titles_and_rejects_generic_ones(monkeypat
     assert len(calls) == 2
     assert calls[0][1] == ["W001", "W002"]
     assert calls[1][1] == ["W001"]
-    assert titled[0][2].title == "The booth rental agreement"
+    assert titled[0][2].title == "Who rents the booth?"
     assert titled[0][2].hook == "You both signed it"
     assert titled[1][2].title == ""
     assert titled[1][2].hook == ""
     clips = analyze.candidate_clips_from_ranked_windows(titled, {})
-    assert clips[0]["title"] == "The booth rental agreement"
-    assert clips[1]["title"] == "Free chewed food"
+    assert clips[0]["title"] == "Who rents the booth?"
+    # Task 17: window 2's title and hook were both rejected (ungrounded --
+    # neither shares a content word with the second window) and the retry
+    # failed too, so the title is the explicit placeholder, never a
+    # transcript excerpt ("Free chewed food" -- the old, buggy fallback).
+    assert clips[1]["title"] == analyze.UNTITLED_CLIP_TITLE
 
 
-def test_failed_or_timed_out_titling_still_returns_clips_with_local_titles(monkeypatch):
+def test_failed_or_timed_out_titling_falls_back_to_a_placeholder_never_a_quote(monkeypatch):
     for error in (RuntimeError("boom"), analyze.WindowRankingTimeout("slow")):
         def failing_titler(*_args, _error=error, **_kwargs):
             raise _error
@@ -821,7 +825,12 @@ def test_failed_or_timed_out_titling_still_returns_clips_with_local_titles(monke
         clips = analyze.candidate_clips_from_ranked_windows(titled, {})
 
         assert titled == ranked
-        assert clips[0]["title"] == "You both signed the booth rental agreement"
+        # Task 17 defect 1: when titling fails outright, title and hook are
+        # both empty -- the title must be the explicit placeholder, never
+        # grounded_title_from_text()'s transcript excerpt (the old behavior
+        # was "You both signed the booth rental agreement", a mid-sentence
+        # fragment of the clip's own dialogue).
+        assert clips[0]["title"] == analyze.UNTITLED_CLIP_TITLE
 
 
 def test_titling_response_survives_truncation_salvage(monkeypatch):
@@ -1040,14 +1049,102 @@ def test_hook_that_is_a_substring_of_the_clip_transcript_is_rejected():
     assert analyze.is_quote_of_clip("that WON'T cover the feed we gave the mule!", window)
     assert not analyze.is_quote_of_clip("A mule's feed bill sinks the deal", window)
     assert analyze._accepted_title_and_hook(
-        {"title": "Who pays for the mule's feed?", "hook": "we gave the mule"}, window
-    ) == ("Who pays for the mule's feed?", "")
+        {"title": "Who pays for feed?", "hook": "we gave the mule"}, window
+    ) == ("Who pays for feed?", "")
 
 
-def test_title_ending_in_a_period_or_under_four_words_is_rejected():
+# ---- Task 17: titles/hooks that quote the clip ----------------------------
+
+def test_you_want_a_refund_pair_is_rejected():
+    # The exact failing pair from the first real batch (BRIEF_task17): the
+    # transcript carries a trailing "?" the accepted hook doesn't -- the
+    # normalization guard must strip punctuation and case on both sides
+    # before the substring test, not just lowercase one side.
+    window = _window(0, 30, "... You want a refund? Nobody offers free sample money back. ...")
+
+    assert analyze.is_quote_of_clip("You want a refund", window)
+    assert analyze._accepted_title_and_hook(
+        {"title": "Who wants a refund?", "hook": "You want a refund"}, window
+    ) == ("Who wants a refund?", "")
+
+
+def test_a_quoting_title_is_rejected_same_as_a_quoting_hook():
+    # Only the hook was guarded against quoting the clip; a model-written
+    # title of the same shape (specific, no trailing period, 4+ words) went
+    # straight through unchecked.
+    window = _window(0, 30, "Hey, honey partner, would you like a free sample today?")
+
+    assert analyze._accepted_title_and_hook(
+        {"title": "Hey, honey partner, would you like a", "hook": "A free item comes with strings attached"},
+        window,
+    ) == ("", "A free item comes with strings attached")
+
+
+def test_snap_widened_window_re_triggers_the_quote_guard():
+    """Task 17 defect 2, root cause: the guard runs once in
+    title_selected_clips(), against the mechanical (pre-snap) window.
+    snap_window_to_sentence_boundaries() can then move either edge by up to
+    CLIP_BOUNDARY_LEEWAY_SECONDS to land on a sentence edge, pulling in a
+    line neither check ever saw. This is exactly how "You want a refund" (a
+    real accepted hook, not a quote of the mechanical window it was checked
+    against) reached a finished batch.json as a verbatim quote of the
+    snapped clip that actually shipped.
+    """
+    segments = [
+        _segment(0.0, 24.0, "A vendor hands over a free sample."),
+        _segment(24.0, 27.0, "Just a refund!"),
+        _segment(27.5, 30.0, "You want a refund?"),
+        _segment(30.0, 33.0, "Talk to that guy."),
+    ]
+    # The mechanical window used for ranking/titling ends at 29.0 -- close
+    # enough to the next few sentence edges (all within
+    # CLIP_BOUNDARY_LEEWAY_SECONDS) that snapping lands on 30.0, not on the
+    # window's own original end. is_quote_of_clip() correctly finds no match
+    # against this pre-snap text.
+    raw_window = _window(0.0, 29.0, "A vendor hands over a free sample. Just a refund!")
+    hook = "You want a refund"
+    assert not analyze.is_quote_of_clip(hook, raw_window)
+
+    ranked = [(raw_window, 77, _titled_reason(title="A vendor's pitch goes wrong", hook=hook))]
+
+    clips = analyze.candidate_clips_from_ranked_windows(ranked, {}, segments=segments)
+
+    assert clips[0]["end_timestamp"] == analyze.format_timestamp(30.0)
+    # The snapped end pulls "You want a refund?" into the shipped
+    # window/description -- exactly where the hook now becomes a quote.
+    assert "You want a refund?" in clips[0]["description"]
+    assert clips[0]["hook"] == ""
+    assert clips[0]["title"] == "A vendor's pitch goes wrong"
+
+
+def test_no_title_or_hook_ever_quotes_the_final_shipped_window():
+    segments = [
+        _segment(0.0, 24.0, "A vendor hands over a free sample."),
+        _segment(24.0, 27.0, "Just a refund!"),
+        _segment(27.5, 30.0, "You want a refund?"),
+        _segment(30.0, 33.0, "Talk to that guy."),
+    ]
+    raw_window = _window(0.0, 29.0, "A vendor hands over a free sample. Just a refund!")
+    ranked = [(raw_window, 77, _titled_reason(hook="You want a refund"))]
+
+    clips = analyze.candidate_clips_from_ranked_windows(ranked, {}, segments=segments)
+
+    snapped = analyze.snap_window_to_sentence_boundaries(raw_window, segments)
+    for clip in clips:
+        for field in ("title", "hook"):
+            assert not analyze.is_quote_of_clip(clip[field], snapped)
+
+
+def test_title_ending_in_a_period_or_outside_the_word_range_is_rejected():
+    # TITLE_MIN_WORDS-TITLE_MAX_WORDS (docs/briefs/brief-signature-style-
+    # followups.md item 4): a title has to fit the persistent on-screen
+    # title layer, so both a single word and a full sentence are rejected,
+    # not just a trailing period.
     assert not analyze.is_valid_title("Who pays for the feed.")
-    assert not analyze.is_valid_title("Toast is ready")
-    assert analyze.is_valid_title("Who really pays for the feed?")
+    assert not analyze.is_valid_title("Feed")
+    assert not analyze.is_valid_title("Who really pays for the feed?")
+    assert analyze.is_valid_title("Toast is ready")
+    assert analyze.is_valid_title("Who really pays here?")
 
 
 def test_band_quota_returns_two_clips_of_45s_or_longer_when_pool_allows():

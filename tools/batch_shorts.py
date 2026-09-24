@@ -88,24 +88,25 @@ RENDER_SETTINGS_KEYS = (
     "standard_video_speed",
     "standard_audio_pitch_semitones",
     "caption_position_y",
-    # Signature-style profile additions (see
-    # docs/briefs/brief-signature-style-profile.md). "sfx_intensity",
-    # "emoji_placement" and "emoji_band" are recorded here for traceability
-    # via profile_hash but are not read by any pipeline stage yet -- no
-    # sub-brief specified what a non-default value of any of the three
-    # should actually change, so wiring them up would be guessing at a
-    # spec that doesn't exist. emoji_max_gap_seconds/emoji_duration_seconds
-    # are read by make_captions.py's choose_emoji_events(); persistent_emoji
-    # likewise (a dict, passed straight through as JSON).
-    "sfx_intensity",
+    # Signature-style profile additions, read by make_captions.py's
+    # choose_emoji_events() (see docs/briefs/brief-signature-style-
+    # followups.md item 1's two-pass selection and item 2's blocklist).
+    # persistent_emoji is a dict, passed straight through as JSON.
+    #
+    # Deliberately NOT here: "sfx_intensity", "emoji_placement",
+    # "emoji_band" (originally in brief-signature-style-profile.md) --
+    # dropped by the follow-up brief's item 3 because no pipeline stage
+    # reads any of the three. A dead key recorded in a file whose hash is
+    # stamped on every finished Short is worse than no key: a future edit
+    # to it silently does nothing while the hash claims the render changed.
     "emoji_max_gap_seconds",
     "emoji_duration_seconds",
-    "emoji_placement",
-    "emoji_band",
+    "emoji_reuse_spacing_seconds",
+    "emoji_blocklist",
     "persistent_emoji",
 )
 
-PERSISTENT_TITLE_MAX_CHARACTERS = 24
+PERSISTENT_TITLE_MAX_CHARACTERS = 40
 
 
 def log(message: str = "") -> None:
@@ -256,11 +257,17 @@ def truncate_title_for_persistent_display(
 ) -> str:
     """Cap a ranker-produced title for the persistent on-screen title layer.
 
-    MAX_TITLE_CHARACTERS (persistent_title.py) is 180 -- fine for the text
-    field, but it wraps badly at a profile's narrow persistent_title width.
-    The reference this profile matches uses a single word; ~24 characters
-    keeps a typical title to one short line. Falls back to a word boundary
-    rather than cutting mid-word.
+    This is a fallback for when the ranker overruns its own "at most
+    TITLE_MAX_WORDS words" prompt instruction (analyze.py) -- truncation is
+    the wrong *primary* layer (a title that stops mid-phrase reads as a bug),
+    but is still needed as a backstop. MAX_TITLE_CHARACTERS (persistent_
+    title.py) is 180 -- fine for the text field, but wraps badly at a
+    profile's narrow persistent_title width. 40 chars comfortably covers a
+    compliant short title (e.g. a 4-word title in the high 20s/low 30s) so
+    this only fires on a genuine overrun, not on every render. Falls back to
+    a word boundary rather than cutting mid-word.
+
+    See apply_persistent_title() for the "log when it fires" caller.
     """
     title = " ".join(str(title or "").split())
     if len(title) <= max_chars:
@@ -303,7 +310,18 @@ def apply_persistent_title(
     transform = profile.get("persistent_title")
     display_title = ""
     if isinstance(transform, dict) and transform.get("active", True):
+        normalized_title = " ".join(str(title or "").split())
         display_title = truncate_title_for_persistent_display(title)
+        if display_title != normalized_title:
+            # The ranker's prompt targets "at most TITLE_MAX_WORDS words"
+            # (analyze.py) precisely so this shouldn't fire in the normal
+            # case -- if it does, that's the prompt constraint not holding,
+            # worth seeing rather than silently shipping a mid-phrase cut.
+            log(
+                f"  WARNING: persistent title truncated "
+                f"({len(normalized_title)} chars -> {len(display_title)}): "
+                f"{normalized_title!r} -> {display_title!r}"
+            )
 
     plan = set_persistent_title_on_plan(plan, display_title)
     if display_title and isinstance(transform, dict):

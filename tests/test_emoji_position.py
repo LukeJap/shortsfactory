@@ -14,10 +14,17 @@ from emoji_overlay import (
     emoji_pixel_to_fraction,
     event_default_position_px,
 )
+import make_captions
 from make_captions import (
+    DEFAULT_EMOJI_BLOCKLIST,
+    FALLBACK_EMOJI_ROTATION,
     apply_emoji_position_overrides,
     choose_emoji_events,
+    find_emoji,
+    find_local_reaction_asset,
     largest_emoji_gap_seconds,
+    normalized_emoji_identity,
+    resolve_emoji_blocklist,
 )
 
 
@@ -375,3 +382,168 @@ def test_apply_emoji_position_overrides_does_not_double_match_one_previous_event
     # manual override -- the other keeps its own freshly-chosen position.
     matched = [event for event in merged if event["position_x"] == 0.9]
     assert len(matched) == 1
+
+
+# ---------------------------------------------------------------------
+# Signature style follow-ups (docs/briefs/brief-signature-style-followups.md)
+# ---------------------------------------------------------------------
+
+def test_fallback_emoji_rotation_avoids_default_blocklist():
+    # The original rotation (eyes/fire/open-mouth/tears) was entirely
+    # replaced because all four of its glyphs turned out to be on the
+    # default retirement list -- filtering the old rotation at call time
+    # would have silently emptied it. This is the guard against
+    # reintroducing that collision.
+    rotation_identities = {normalized_emoji_identity(e) for e in FALLBACK_EMOJI_ROTATION}
+    assert rotation_identities.isdisjoint(DEFAULT_EMOJI_BLOCKLIST)
+
+
+def test_normalized_emoji_identity_strips_variation_selector_and_lowercases():
+    assert normalized_emoji_identity(r"\U0001f602") == "1f602"
+    assert normalized_emoji_identity(r"❤️") == normalized_emoji_identity(r"❤")
+
+
+def test_resolve_emoji_blocklist_merges_default_and_profile_extension():
+    merged = resolve_emoji_blocklist({"emoji_blocklist": ["TalkToWall", " 1F600 "]})
+    assert "talktowall" in merged
+    assert "1f600" in merged
+    assert "1f602" in merged  # a default-list entry, still present
+    assert len(merged) == len(DEFAULT_EMOJI_BLOCKLIST) + 2
+
+
+def test_resolve_emoji_blocklist_with_no_profile_extension_is_just_the_default():
+    assert resolve_emoji_blocklist({}) == frozenset(DEFAULT_EMOJI_BLOCKLIST)
+
+
+def test_find_emoji_blocks_a_glyph_by_normalized_codepoint():
+    # "money" -> EMOJI_MAP's r"\U0001f4b0" -> "1f4b0", one of the twenty.
+    words = words_at((1.0, "money"))
+    assert find_emoji(words, frozenset(DEFAULT_EMOJI_BLOCKLIST)) == {}
+    assert find_emoji(words, frozenset()) != {}
+
+
+def test_find_local_reaction_asset_and_find_emoji_reject_the_same_identity(monkeypatch):
+    # Two-path parity guard (item 2): find_emoji() delegates to
+    # find_local_reaction_asset(), so both must reject on the same
+    # normalized identity (a local asset's lowercased filename stem) or the
+    # two call sites (make_captions.py, emoji_planner.py) could drift.
+    fake_asset = {
+        "path": make_captions.ROOT / "assets" / "emoji" / "talktowall.png",
+        "description": "talktowall",
+        "description_words": {"talktowall"},
+        "trigger_words": {"wall"},
+    }
+    monkeypatch.setattr(make_captions, "LOCAL_ASSET_CACHE", [fake_asset])
+
+    assert find_local_reaction_asset("wall") is fake_asset
+    assert find_local_reaction_asset("wall", frozenset({"talktowall"})) is None
+
+    words = words_at((1.0, "wall"))
+    assert find_emoji(words, frozenset({"talktowall"})) == {}
+    assert find_emoji(words, frozenset()) != {}
+
+
+def test_choose_emoji_events_pass_two_not_entered_when_pass_one_closes_gap():
+    words = [
+        {"word": f"w{i}", "start": float(i), "end": float(i) + 0.4}
+        for i in range(20)
+    ]
+    candidates = [
+        {"start": 1.0, "emoji": "\U0001f631", "matched_word": "wow"},
+        {"start": 6.0, "emoji": "\U0001f929", "matched_word": "amazing"},
+        {"start": 11.0, "emoji": "\U0001f632", "matched_word": "shocked"},
+        {"start": 16.0, "emoji": "\U0001f635", "matched_word": "dizzy"},
+    ]
+
+    events = choose_emoji_events(
+        candidates,
+        words,
+        "PUNCHY",
+        emoji_max_gap_seconds=6.0,
+    )
+
+    # Four distinct candidates every 5s comfortably satisfy a 6s gap target
+    # on a ~19s clip -- pass 1 alone closes it. Neither pass 2 (which would
+    # show up as a repeated glyph) nor the filler loop (which would show up
+    # as a "fallback_reaction" entry) should have fired.
+    non_persistent = [e for e in events if e.get("origin") != "persistent"]
+    assert len(non_persistent) == 4
+    assert all(e["matched_word"] != "fallback_reaction" for e in non_persistent)
+    identities = [e["emoji"] for e in non_persistent]
+    assert len(identities) == len(set(identities))
+
+
+def test_choose_emoji_events_pass_two_reuses_with_spacing_floor():
+    words = [
+        {"word": f"w{i}", "start": float(i), "end": float(i) + 0.4}
+        for i in range(60)
+    ]
+    # One distinct identity, recurring naturally through the transcript --
+    # too sparse for pass 1 alone (dedup keeps only the first) to satisfy a
+    # 6s gap target on a 60s clip.
+    candidates = [
+        {"start": float(t), "emoji": "\U0001f929", "matched_word": "amazing"}
+        for t in (2.0, 20.0, 40.0)
+    ]
+
+    events = choose_emoji_events(
+        candidates,
+        words,
+        "PUNCHY",
+        emoji_max_gap_seconds=6.0,
+        emoji_reuse_spacing_seconds=15.0,
+    )
+
+    reused = [e for e in events if e.get("matched_word") == "amazing"]
+    starts = sorted(e["start"] for e in reused)
+    # All three occurrences are >=15s apart from each other, so all three
+    # clear the reuse-spacing floor and pass 2 places every one of them.
+    assert starts == [2.0, 20.0, 40.0]
+
+
+def test_choose_emoji_events_pass_two_honours_reuse_spacing_floor():
+    words = [
+        {"word": f"w{i}", "start": float(i), "end": float(i) + 0.4}
+        for i in range(60)
+    ]
+    # Same identity every 8s -- inside the default 15s reuse-spacing floor,
+    # so pass 2 must skip most of these even though pass 1 alone leaves a
+    # wide-open gap.
+    candidates = [
+        {"start": float(t), "emoji": "\U0001f929", "matched_word": "amazing"}
+        for t in (2.0, 10.0, 18.0, 26.0, 34.0, 42.0, 50.0)
+    ]
+
+    events = choose_emoji_events(
+        candidates,
+        words,
+        "PUNCHY",
+        emoji_max_gap_seconds=6.0,
+        emoji_reuse_spacing_seconds=15.0,
+    )
+
+    reused_starts = sorted(
+        e["start"] for e in events if e.get("matched_word") == "amazing"
+    )
+    for earlier, later in zip(reused_starts, reused_starts[1:]):
+        assert later - earlier >= 15.0
+
+
+def test_choose_emoji_events_persistent_emoji_survives_being_blocklisted():
+    # The persistent emoji is exempt from the blocklist (an explicit
+    # profile choice outranks the retirement list) -- it never passes
+    # through find_emoji()/the blocklist at all, since it's injected
+    # directly from render_settings, not matched from the transcript.
+    words = [{"word": "hi", "start": 1.0, "end": 1.4}]
+    blocked_glyph = f"\\U000{DEFAULT_EMOJI_BLOCKLIST[0]}"
+
+    events = choose_emoji_events(
+        [],
+        words,
+        "PUNCHY",
+        persistent_emoji={"enabled": True, "emoji": blocked_glyph},
+    )
+
+    persistent = [e for e in events if e.get("origin") == "persistent"]
+    assert len(persistent) == 1
+    assert persistent[0]["emoji"] == blocked_glyph

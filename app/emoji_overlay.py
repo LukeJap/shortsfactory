@@ -98,7 +98,11 @@ EMOJI_TOP_SAFE_Y = 200
 EMOJI_BOTTOM_SAFE_Y = 1660  # mirrors render.py's CAPTION_DRAG_MARGIN_BOTTOM floor
 
 # How far from each side edge an auto-placed emoji's left/right slot sits.
-EMOJI_SIDE_MARGIN_PX = 60
+# 60px (slot centre x/(W-size) ~= 0.066) read as clinging to the frame edge
+# against the signature-style reference (brief-signature-style-followups.md
+# item 5) -- 140 is the brief's own suggested first correction, an eyeball
+# call to re-check against a rendered frame, not a computed value.
+EMOJI_SIDE_MARGIN_PX = 140
 
 # Matches the renderer's default caption anchor even for legacy callers that
 # do not provide the current render settings.

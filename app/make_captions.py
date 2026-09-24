@@ -47,15 +47,19 @@ try:
     from .emoji_overlay import (
         coerce_emoji_fraction,
         coerce_emoji_scale,
+        emoji_filename,
         emoji_pixel_to_fraction,
         event_default_position_px,
+        normalize_emoji,
     )
 except ImportError:
     from emoji_overlay import (
         coerce_emoji_fraction,
         coerce_emoji_scale,
+        emoji_filename,
         emoji_pixel_to_fraction,
         event_default_position_px,
+        normalize_emoji,
     )
 
 try:
@@ -355,20 +359,93 @@ EMOJI_DURATION_SECONDS = 1.50
 # screen" -- see choose_emoji_events()'s `required` calculation.
 DEFAULT_EMOJI_MAX_GAP_SECONDS = 6.0
 
+# How soon the *same* emoji identity may reappear once choose_emoji_events()'s
+# reuse pass (pass 2, see the "two-pass selection" comment there) is allowed
+# to run. Overridable via render_settings' "emoji_reuse_spacing_seconds".
+DEFAULT_EMOJI_REUSE_SPACING_SECONDS = 15.0
+
 # Neutral fallback used only when the dialogue contains no mapped
 # semantic emoji opportunity at all.
-FALLBACK_EMOJI = r"\U0001f440"
+FALLBACK_EMOJI = r"\U0001f632"  # astonished face
 
 # Small rotation of tone-neutral "reaction" emoji used to top a Short up
 # to a user-configured minimum event count once real keyword matches run
 # out (see choose_emoji_events()'s min_events parameter). Reusing existing
 # EMOJI_MAP codepoints so no new cached asset ever needs downloading.
+#
+# None of these four may collide with DEFAULT_EMOJI_BLOCKLIST below --
+# see test_fallback_emoji_rotation_avoids_default_blocklist(). The original
+# rotation (eyes/fire/open-mouth/tears) was replaced entirely because all
+# four of ITS glyphs turned out to be on that list: filtering the old
+# rotation at call time would have silently emptied it (a
+# ZeroDivisionError on rotation_index % len(...), not a soft degrade), so
+# retiring a glyph channel-wide means picking rotation members from
+# outside the retirement list, not filtering around it.
 FALLBACK_EMOJI_ROTATION = (
     FALLBACK_EMOJI,
-    r"\U0001f525",
-    r"\U0001f62e",
-    r"\U0001f602",
+    r"\U0001f92f",  # shocked face with exploding head
+    r"\U0001f635",  # dizzy face
+    r"\U0001f633",  # flushed face
 )
+
+# Signature-style retirement list (docs/briefs/brief-signature-style-followups.md
+# item 2): twenty overused/generic Twemoji glyphs, off by default on every
+# render path (GUI and batch) -- a profile's "emoji_blocklist" only adds to
+# this, never replaces it. Enforced at candidate build time in find_emoji()/
+# find_local_reaction_asset(), not at render time, so a blocked word simply
+# produces no candidate and the selector moves on to the next word.
+DEFAULT_EMOJI_BLOCKLIST = (
+    "1f3c3",  # runner
+    "1f3e0",  # house
+    "1f4a1",  # light bulb
+    "1f4a5",  # collision
+    "1f4b0",  # money bag
+    "1f4fc",  # videocassette
+    "1f6aa",  # door
+    "1f6ab",  # prohibited
+    "1f6d1",  # stop sign
+    "1f9e0",  # brain
+    "1f60a",  # smiling face
+    "1f62e",  # face with open mouth
+    "1f440",  # eyes
+    "1f442",  # ear
+    "1f480",  # skull
+    "1f525",  # fire
+    "1f602",  # face with tears of joy
+    "1f914",  # thinking face
+    "23f0",   # alarm clock
+    "274c",   # cross mark
+)
+
+
+def normalized_emoji_identity(value: str) -> str:
+    """Normalize a plain emoji glyph or escaped-codepoint string (e.g. an
+    EMOJI_MAP value) to the bare codepoint-sequence form ("1f602",
+    "1f1fa-1f1f8") used for blocklist comparison -- the same normalization
+    emoji_filename() uses for its cache filename (strips variation
+    selectors, lowercases), minus the ".png" suffix.
+    """
+    filename = emoji_filename(normalize_emoji(str(value)))
+    return filename[:-4] if filename.lower().endswith(".png") else filename
+
+
+def resolve_emoji_blocklist(render_settings: dict) -> frozenset[str]:
+    """Merge the repo-level default retirement list with a profile's own
+    additions (render_settings' "emoji_blocklist"). Entries are compared
+    case-insensitively against either a normalized codepoint sequence or a
+    local reaction asset's filename stem -- see find_emoji()."""
+
+    entries = list(DEFAULT_EMOJI_BLOCKLIST)
+
+    extra = render_settings.get("emoji_blocklist")
+    if isinstance(extra, list):
+        entries.extend(str(item) for item in extra)
+
+    return frozenset(
+        entry.strip().lower()
+        for entry in entries
+        if str(entry).strip()
+    )
 
 LOCAL_ASSET_EXTENSIONS = {
     ".gif",
@@ -818,6 +895,7 @@ def asset_match_score(
 
 def find_local_reaction_asset(
     word: str,
+    blocklist: frozenset[str] = frozenset(),
 ) -> dict | None:
     matches = [
         asset
@@ -826,6 +904,7 @@ def find_local_reaction_asset(
             "trigger_words",
             set(),
         )
+        and asset["path"].stem.lower() not in blocklist
     ]
 
     if not matches:
@@ -851,9 +930,17 @@ def relative_asset_path(path: Path) -> str:
     )
 
 
-def find_emoji(words: list[dict]) -> dict:
+def find_emoji(
+    words: list[dict],
+    blocklist: frozenset[str] = frozenset(),
+) -> dict:
     """
     Return emoji event fields. Empty dict means no semantic match.
+
+    blocklist (see resolve_emoji_blocklist()) is enforced here, at candidate
+    build time -- a blocked word simply produces no candidate for this word
+    group, so the scan continues to the next word instead of leaving a hole
+    the gap logic has already counted as filled.
     """
     for word in words:
         cleaned = clean_word(
@@ -869,7 +956,8 @@ def find_emoji(words: list[dict]) -> dict:
             continue
 
         local_asset = find_local_reaction_asset(
-            cleaned
+            cleaned,
+            blocklist,
         )
 
         if local_asset:
@@ -884,8 +972,11 @@ def find_emoji(words: list[dict]) -> dict:
             }
 
         if cleaned in EMOJI_MAP:
+            glyph = EMOJI_MAP[cleaned]
+            if normalized_emoji_identity(glyph) in blocklist:
+                continue
             return {
-                "emoji": EMOJI_MAP[cleaned],
+                "emoji": glyph,
                 "matched_word": cleaned,
             }
 
@@ -931,6 +1022,43 @@ def largest_emoji_gap_seconds(
     return max(0.0, largest)
 
 
+def _emoji_event_from_candidate(
+    candidate: dict,
+    position_index: int,
+    clip_end: float,
+    emoji_duration: float,
+    caption_anchor_y: float | None,
+    content_band: tuple[float, float] | None,
+) -> dict:
+    """Build one selected-event dict from a candidate, shared by both
+    choose_emoji_events() passes so a reused (pass 2) candidate gets exactly
+    the same shape -- optional asset fields, default position -- as a
+    fresh (pass 1) one."""
+
+    start = float(candidate["start"])
+    event = {
+        "start": start,
+        "end": min(clip_end, start + emoji_duration),
+        "emoji": candidate["emoji"],
+        "matched_word": candidate.get("matched_word", ""),
+    }
+
+    for optional_key in ("asset_path", "asset_description", "asset_type"):
+        if candidate.get(optional_key):
+            event[optional_key] = candidate[optional_key]
+
+    default_x, default_y = event_default_position_px(
+        position_index,
+        caption_anchor_y,
+        content_band,
+    )
+    event["position_x"], event["position_y"] = emoji_pixel_to_fraction(
+        default_x,
+        default_y,
+    )
+    return event
+
+
 def choose_emoji_events(
     candidates: list[dict],
     words: list[dict],
@@ -941,6 +1069,7 @@ def choose_emoji_events(
     emoji_max_gap_seconds: float | None = None,
     emoji_duration_seconds: float | None = None,
     persistent_emoji: dict | None = None,
+    emoji_reuse_spacing_seconds: float | None = None,
 ) -> list[dict]:
     """
     Pick a sparse, deterministic set of emoji moments.
@@ -972,7 +1101,24 @@ def choose_emoji_events(
     extra event pinned for the clip's entire duration -- a title-bar
     element, not a reaction, so it is exempt from the gap floor above,
     from used-emoji de-dup, and from effective_max, and is appended after
-    every other selection/trim step.
+    every other selection/trim step. It is also exempt from the blocklist
+    candidates are already filtered by before they reach this function
+    (find_emoji()/find_local_reaction_asset()) -- an explicit profile choice
+    outranks a retirement list.
+
+    Selection is two-pass (docs/briefs/brief-signature-style-followups.md
+    item 1):
+    1. Pass 1 -- distinct only (unchanged historical behaviour). Prefers
+       variety; stops at target_count.
+    2. Pass 2 -- reuse allowed, but only runs if pass 1 still leaves a gap
+       wider than emoji_max_gap_seconds. The pool of *distinct* semantic
+       matches in one clip's transcript is often smaller than a long clip's
+       gap target requires -- under the old fixed 1-3 event ceiling that
+       never bound, but it does now. Reusing a real match at its own later
+       occurrence (subject to emoji_reuse_spacing_seconds between reuses of
+       the same identity) beats leaving the gap open; variety stays the
+       pass-1 preference, not a hard veto. The generic filler loop below is
+       the last resort, only for whatever gap/count neither pass closed.
     """
 
     if not words:
@@ -1065,86 +1211,94 @@ def choose_emoji_events(
     selected: list[dict] = []
     used_emojis: set[str] = set()
 
-    # Candidates are already chronological. Give a slight advantage
-    # to unique emoji types and then enforce visual spacing.
+    # Pass 1 -- distinct only. Candidates are already chronological. Give a
+    # slight advantage to unique emoji types and then enforce visual spacing.
     for candidate in candidates:
 
-        emoji = candidate["emoji"]
         emoji_identity = str(
             candidate.get(
                 "asset_path",
-                emoji,
+                candidate["emoji"],
             )
         )
-        start = float(
-            candidate["start"]
-        )
+        start = float(candidate["start"])
 
         if emoji_identity in used_emojis:
             continue
 
         if any(
-            abs(
-                start
-                - float(
-                    event["start"]
-                )
-            )
-            < spacing_seconds
+            abs(start - float(event["start"])) < spacing_seconds
             for event in selected
         ):
             continue
 
-        event = {
-            "start": start,
-            "end": min(
-                clip_end,
-                start
-                + emoji_duration,
-            ),
-            "emoji": emoji,
-            "matched_word": candidate.get(
-                "matched_word",
-                "",
-            ),
-        }
-
-        for optional_key in (
-            "asset_path",
-            "asset_description",
-            "asset_type",
-        ):
-
-            if candidate.get(
-                optional_key
-            ):
-                event[optional_key] = candidate[
-                    optional_key
-                ]
-
-        default_x, default_y = event_default_position_px(
-            len(selected),
-            caption_anchor_y,
-            content_band,
-        )
-        (
-            event["position_x"],
-            event["position_y"],
-        ) = emoji_pixel_to_fraction(
-            default_x,
-            default_y,
-        )
-
         selected.append(
-            event
+            _emoji_event_from_candidate(
+                candidate,
+                len(selected),
+                clip_end,
+                emoji_duration,
+                caption_anchor_y,
+                content_band,
+            )
         )
-
-        used_emojis.add(
-            emoji_identity
-        )
+        used_emojis.add(emoji_identity)
 
         if len(selected) >= target_count:
             break
+
+    # Pass 2 -- reuse allowed, only when pass 1 still leaves a gap wider
+    # than the target (see the two-pass docstring above). Re-scans the same
+    # candidate list, chronologically, without the used_emojis restriction --
+    # a real match reused at its own later occurrence, not a generic filler.
+    if gap_target and largest_emoji_gap_seconds(selected, clip_start, clip_end) > gap_target:
+
+        reuse_spacing = (
+            float(emoji_reuse_spacing_seconds)
+            if emoji_reuse_spacing_seconds
+            else DEFAULT_EMOJI_REUSE_SPACING_SECONDS
+        )
+
+        last_used_at: dict[str, float] = {}
+        for event in selected:
+            identity = str(event.get("asset_path") or event.get("emoji", ""))
+            last_used_at[identity] = max(
+                last_used_at.get(identity, float("-inf")),
+                float(event["start"]),
+            )
+
+        for candidate in candidates:
+
+            if len(selected) >= effective_max:
+                break
+            if largest_emoji_gap_seconds(selected, clip_start, clip_end) <= gap_target:
+                break
+
+            identity = str(
+                candidate.get("asset_path", candidate["emoji"])
+            )
+            start = float(candidate["start"])
+
+            if start - last_used_at.get(identity, float("-inf")) < reuse_spacing:
+                continue
+
+            if any(
+                abs(start - float(event["start"])) < spacing_seconds
+                for event in selected
+            ):
+                continue
+
+            selected.append(
+                _emoji_event_from_candidate(
+                    candidate,
+                    len(selected),
+                    clip_end,
+                    emoji_duration,
+                    caption_anchor_y,
+                    content_band,
+                )
+            )
+            last_used_at[identity] = start
 
     # A Short should not silently fall short of the target -- whether
     # that's the usual "at least one reaction" floor, or a user-raised
@@ -1265,11 +1419,25 @@ def choose_emoji_events(
             clip_end,
         )
         if largest_gap > gap_target:
+            # distinct_identities vs required tells a human reading the log
+            # whether this warning is the pool-exhaustion bug pass 2 exists
+            # to fix (distinct < required -- reuse couldn't help because
+            # there was nothing distinct to reuse either) or a genuine gap
+            # in the transcript (distinct >= required -- pass 2 had enough
+            # material and still couldn't close it).
+            distinct_identities = len(
+                {
+                    str(candidate.get("asset_path", candidate["emoji"]))
+                    for candidate in candidates
+                }
+            )
             print(
                 f"WARNING: emoji coverage gap {largest_gap:.1f}s exceeds "
                 f"target {gap_target:.1f}s "
                 f"(clip duration {clip_duration:.1f}s, "
-                f"{len(final_events)} event(s))."
+                f"{len(final_events)} event(s), "
+                f"{distinct_identities} distinct candidate(s), "
+                f"{required} required)."
             )
         else:
             print(
@@ -1804,6 +1972,7 @@ def main() -> int:
     print("ShortsFactory karaoke caption generator starting...")
 
     render_settings = load_render_settings()
+    emoji_blocklist = resolve_emoji_blocklist(render_settings)
     edit_energy = normalize_energy(
         render_settings.get(
             "edit_energy",
@@ -1946,7 +2115,8 @@ def main() -> int:
         # Collect semantic emoji opportunities now; choose a sparse
         # set only after the whole Short has been scanned.
         emoji_match = find_emoji(
-            group
+            group,
+            emoji_blocklist,
         )
 
         if emoji_match:
@@ -2009,6 +2179,17 @@ def main() -> int:
         if not isinstance(persistent_emoji, dict):
             persistent_emoji = None
 
+        try:
+            emoji_reuse_spacing_seconds = float(
+                render_settings.get(
+                    "emoji_reuse_spacing_seconds",
+                    0,
+                )
+                or 0
+            ) or None
+        except (TypeError, ValueError):
+            emoji_reuse_spacing_seconds = None
+
         emoji_events = choose_emoji_events(
             emoji_candidates,
             words,
@@ -2019,6 +2200,7 @@ def main() -> int:
             emoji_max_gap_seconds,
             emoji_duration_seconds,
             persistent_emoji,
+            emoji_reuse_spacing_seconds,
         )
 
         previous_emoji_events = []

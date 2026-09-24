@@ -22,12 +22,14 @@ try:
         apply_emoji_position_overrides,
         choose_emoji_events,
         find_emoji,
+        resolve_emoji_blocklist,
     )
 except ImportError:
     from make_captions import (
         apply_emoji_position_overrides,
         choose_emoji_events,
         find_emoji,
+        resolve_emoji_blocklist,
     )
 
 try:
@@ -163,7 +165,10 @@ def words_in_selection(
     return selected
 
 
-def build_emoji_candidates(words: list[dict]) -> list[dict]:
+def build_emoji_candidates(
+    words: list[dict],
+    blocklist: frozenset[str] = frozenset(),
+) -> list[dict]:
 
     candidates = []
     index = 0
@@ -178,7 +183,7 @@ def build_emoji_candidates(words: list[dict]) -> list[dict]:
         start = float(group[0]["start"])
         end = float(group[-1]["end"])
 
-        emoji_match = find_emoji(group)
+        emoji_match = find_emoji(group, blocklist)
         if emoji_match:
             candidate = {"start": start, "end": end}
             candidate.update(emoji_match)
@@ -359,8 +364,9 @@ def main() -> int:
         print("No usable transcript words in this selection.", flush=True)
         events = []
     else:
-        candidates = build_emoji_candidates(words)
         render_settings = load_render_settings()
+        blocklist = resolve_emoji_blocklist(render_settings)
+        candidates = build_emoji_candidates(words, blocklist)
         caption_anchor_y = caption_anchor_y_px(render_settings)
         persistent_emoji = render_settings.get("persistent_emoji")
         if not isinstance(persistent_emoji, dict):
@@ -375,6 +381,7 @@ def main() -> int:
             render_settings.get("emoji_max_gap_seconds") or None,
             render_settings.get("emoji_duration_seconds") or None,
             persistent_emoji,
+            render_settings.get("emoji_reuse_spacing_seconds") or None,
         )
 
     if args.editor_plan:

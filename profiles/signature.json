@@ -6,7 +6,6 @@
   "visual_fx_strength": 75,
   "auto_cut_aggression": 75,
   "sfx_mode": "auto",
-  "sfx_intensity": 75,
 
   "standard_video_speed": 1.65,
   "standard_audio_pitch_semitones": 0.3,
@@ -32,8 +31,8 @@
   "emoji_enabled": true,
   "emoji_max_gap_seconds": 6.0,
   "emoji_duration_seconds": 3.0,
-  "emoji_placement": "sides",
-  "emoji_band": "content",
+  "emoji_reuse_spacing_seconds": 15.0,
+  "emoji_blocklist": [],
 
   "music": null
 }

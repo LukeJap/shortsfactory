@@ -115,7 +115,18 @@ MAX_CLIP_COUNT = 10
 MID_LONG_CLIP_SECONDS = 45.0
 MIN_MID_LONG_CLIPS = 2
 SHORT_CLIP_SECONDS = 30.0
-TITLE_MIN_WORDS = 4
+# Title word-count range (docs/briefs/brief-signature-style-followups.md
+# item 4): the persistent on-screen title layer (persistent_title.py) has
+# no room for a long title, and truncating one at the batch layer produced
+# a title that stopped mid-phrase ("Feud forgotten for a taste sensation"
+# -> "Feud forgotten for a"), which reads as a bug. Constraining length at
+# generation time, not truncating after, is the fix -- see
+# build_titling_prompt() and is_valid_title(). TITLE_MIN_WORDS came down
+# from 4 (its old floor *and* ceiling) to 2, since "at most 4" and "exactly
+# 4" are different asks: a hard floor of 4 would make every non-4-word
+# model answer a rejection, churning the retry pass for no reason.
+TITLE_MIN_WORDS = 2
+TITLE_MAX_WORDS = 4
 TIMESTAMP_MATCH_TOLERANCE_SECONDS = 0.05
 # find_matching_window() re-identifies which mechanical valid_windows entry
 # a candidate came from, purely to re-validate it in normalize_analysis()
@@ -1504,15 +1515,35 @@ def _normalize_for_match(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9' ]+", " ", str(text).lower()).split())
 
 
-def is_quote_of_clip(hook: str, window: CandidateWindow) -> bool:
-    """A hook lifted verbatim from the clip's transcript is a quote, not a hook."""
-    normalized = _normalize_for_match(hook)
+def is_quote_of_clip(text: str, window: CandidateWindow) -> bool:
+    """Text lifted verbatim from the clip's transcript is a quote, not a title
+    or hook -- used to guard both."""
+    normalized = _normalize_for_match(text)
     return bool(normalized) and normalized in _normalize_for_match(window.text)
 
 
 def is_valid_title(title: str) -> bool:
     cleaned = title.strip()
-    return len(cleaned.split()) >= TITLE_MIN_WORDS and not cleaned.endswith(".")
+    word_count = len(cleaned.split())
+    return (
+        TITLE_MIN_WORDS <= word_count <= TITLE_MAX_WORDS
+        and not cleaned.endswith(".")
+    )
+
+
+# Task 17: a rejected title never falls back to a transcript excerpt (that's a
+# quote by another name -- see grounded_title_from_text's own docstring). An
+# already-accepted hook has already cleared is_quote_of_clip, so deriving the
+# title from it is safe; only when neither is usable do we fall back to this,
+# which is explicitly, visibly a placeholder rather than quietly wrong.
+UNTITLED_CLIP_TITLE = "Untitled clip (no title generated)"
+
+
+def title_from_hook(hook: str) -> str:
+    """A serviceable title from an already-accepted hook, for when the
+    model's own title was rejected and its one retry (title_selected_clips())
+    also failed to produce one."""
+    return hook.strip().rstrip(".!?")
 
 
 def build_titling_prompt(windows: list[CandidateWindow], *, retry: bool = False) -> str:
@@ -1522,15 +1553,18 @@ def build_titling_prompt(windows: list[CandidateWindow], *, retry: bool = False)
         for index, window in enumerate(windows, start=1)
     )
     retry_note = (
-        "\nYour previous answer quoted the clip or was too short. Rewrite it: "
-        "no words copied in a row from the clip.\n"
+        "\nYour previous answer broke a rule above for one or more clips -- "
+        "it quoted the clip, or the title was under "
+        f"{TITLE_MIN_WORDS} or over {TITLE_MAX_WORDS} words. Rewrite it to "
+        "follow every rule exactly.\n"
         if retry
         else ""
     )
     return f"""
 You are naming short-form video clips. For each clip below write:
-- title: {TITLE_MIN_WORDS}-9 words, a claim or a question, no trailing period. State what is at stake
-  or what is strange; never just label the scene. At most {RANKING_TITLE_MAX_CHARS} characters.
+- title: {TITLE_MIN_WORDS}-{TITLE_MAX_WORDS} words, a claim or a question, no trailing period. State
+  what is at stake or what is strange; never just label the scene. At most
+  {RANKING_TITLE_MAX_CHARS} characters.
 - hook: one sentence, at most {RANKING_HOOK_MAX_CHARS} characters, saying why a viewer should stay.
   Never quote the clip: do not copy any line of dialogue.
 
@@ -1538,8 +1572,8 @@ Use names and objects from the clip, but write your own words. Never write
 "In this episode..." or "Interesting moment". Two finished examples:
 
 {{"selections": [
-  {{"window_id": "W001", "title": "Their secret recipe was never a secret", "hook": "One reveal turns a family legend into a joke on everyone."}},
-  {{"window_id": "W002", "title": "Who really pays for the mule's feed?", "hook": "A partnership deal hides a cost nobody agreed to."}}
+  {{"window_id": "W001", "title": "Their secret recipe exposed", "hook": "One reveal turns a family legend into a joke on everyone."}},
+  {{"window_id": "W002", "title": "Who really pays here?", "hook": "A partnership deal hides a cost nobody agreed to."}}
 ]}}
 {retry_note}
 Return exactly {len(windows)} entries, one per clip, using only the IDs below.
@@ -1579,7 +1613,7 @@ def _accepted_title_and_hook(
     selection: dict[str, Any], window: CandidateWindow
 ) -> tuple[str, str]:
     title = grounded_ranker_text(selection.get("title", ""), window)
-    if not is_valid_title(title):
+    if not is_valid_title(title) or is_quote_of_clip(title, window):
         title = ""
     hook = grounded_ranker_text(selection.get("hook", ""), window)
     if is_quote_of_clip(hook, window):
@@ -2522,12 +2556,31 @@ def candidate_clips_from_ranked_windows(
         ranker_title = reason.title if isinstance(reason, RankedReason) else ""
         ranker_hook = reason.hook if isinstance(reason, RankedReason) else ""
 
+        # Task 17 defect 2: is_quote_of_clip() already ran once, in
+        # title_selected_clips(), against raw_window -- the mechanical window
+        # before sentence-boundary snapping. Snapping can move either edge by
+        # up to CLIP_BOUNDARY_LEEWAY_SECONDS to land on a sentence edge, which
+        # can pull in a line neither check ever saw (the observed case: a
+        # short reply line snapped into the window's *start*). Re-run the
+        # guard against the window that actually ships.
+        if ranker_title and is_quote_of_clip(ranker_title, window):
+            ranker_title = ""
+        if ranker_hook and is_quote_of_clip(ranker_hook, window):
+            ranker_hook = ""
+
+        # Task 17 defect 1: a rejected/missing title never falls back to
+        # grounded_title_from_text() -- a transcript excerpt is a quote by
+        # another name. Prefer the accepted hook (already quote-guarded
+        # above); only when neither is usable does the title become an
+        # explicit placeholder, visibly wrong rather than quietly wrong.
+        title = ranker_title or title_from_hook(ranker_hook) or UNTITLED_CLIP_TITLE
+
         candidate = {
             "start_timestamp": format_timestamp(window.start),
             "end_timestamp": format_timestamp(window.end),
             "duration_seconds": round_duration(window.duration_seconds),
             "hook": "",
-            "title": ranker_title or grounded_title_from_text(window.text),
+            "title": title,
             "description": description,
             "score": score,
             # The title/hook pair replaces the "anchored by the line" template;
@@ -2857,8 +2910,19 @@ def normalize_candidate_clip(
         candidate["description"] = truncate_for_prompt(window.text, 180)
     if is_generic_hook(candidate["hook"]):
         candidate["hook"] = make_specific_hook(analysis, candidate)
+    # Task 17: never let a title through, or fall back to one, that quotes
+    # this clip's own transcript -- see candidate_clips_from_ranked_windows()
+    # for the primary path; this is the same guard for candidates normalized
+    # from a raw (non-ranked) source.
+    if candidate["title"] and is_quote_of_clip(candidate["title"], window):
+        candidate["title"] = ""
     if not candidate["title"] or is_generic_hook(candidate["title"]):
-        candidate["title"] = grounded_title_from_text(window.text)
+        hook_for_title = (
+            candidate["hook"]
+            if candidate["hook"] and not is_quote_of_clip(candidate["hook"], window)
+            else ""
+        )
+        candidate["title"] = title_from_hook(hook_for_title) or UNTITLED_CLIP_TITLE
     if candidate["score"] is None:
         candidate["score"] = 0
     if has_generic_editor_language(candidate["reason"]):
