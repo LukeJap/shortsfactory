@@ -1218,9 +1218,22 @@ class RankedReason(str):
     persistent_emoji: dict[str, Any] | None = None
 
 
+def _content_words_stemmed(text: str) -> set[str]:
+    """Round 4: the titling debug log (SF_DEBUG_TITLING=1) showed the model
+    returning "BBQ Donut Scandal Uncovered" for a clip whose transcript says
+    "donuts" -- a perfectly grounded title, discarded by _shares_content_word
+    only because "donut" != "donuts" as bare strings. A title always
+    paraphrases rather than copies (is_quote_of_clip already forbids the
+    opposite failure), so plural/singular drift is the normal case, not the
+    exception. Strip a single trailing "s" before comparing; only on words
+    over 4 characters so this doesn't fold unrelated short words together
+    ("was" -> "wa")."""
+    words = re.findall(r"[a-z0-9']{4,}", text.lower())
+    return {word[:-1] if word.endswith("s") and len(word) > 4 else word for word in words}
+
+
 def _shares_content_word(candidate: str, source_text: str) -> bool:
-    source_words = set(re.findall(r"[a-z0-9']{4,}", source_text.lower()))
-    return any(word in source_words for word in re.findall(r"[a-z0-9']{4,}", candidate.lower()))
+    return bool(_content_words_stemmed(candidate) & _content_words_stemmed(source_text))
 
 
 def grounded_ranker_text(candidate: str, window: CandidateWindow) -> str:
@@ -1487,7 +1500,21 @@ def titling_json_schema(window_ids: list[str]) -> dict[str, Any]:
                     "required": ["window_id", "title", "hook"],
                     "properties": {
                         "window_id": {"type": "string", "enum": window_ids},
-                        "title": {"type": "string", "maxLength": RANKING_TITLE_MAX_CHARS},
+                        # minLength is declared for correctness (a title
+                        # should never be empty) but verified NOT to be
+                        # enforced by this Ollama version's schema-constrained
+                        # decoding -- round 4 confirmed the "" titles logged
+                        # by _accepted_title_and_hook() were the model's real
+                        # answer, still present after adding this, and the
+                        # actual cause was downstream in grounded_ranker_text
+                        # / _shares_content_word (see that function's own
+                        # comment). Left in for whichever future Ollama
+                        # version does honor it.
+                        "title": {
+                            "type": "string",
+                            "minLength": 3,
+                            "maxLength": RANKING_TITLE_MAX_CHARS,
+                        },
                         "hook": {"type": "string", "maxLength": RANKING_HOOK_MAX_CHARS},
                     },
                 },
@@ -1592,7 +1619,17 @@ def shorten_title_to_word_limit(
     ):
         words = words[:-1]
 
-    return " ".join(words).rstrip(",.;:")
+    result = " ".join(words).rstrip(",.;:")
+
+    # Round 4: dropping the leading article above removes the sentence's
+    # only capital letter -- "A free sample turns..." becomes "free sample
+    # turns", which reads as broken, not as a title. A hook is always a
+    # full sentence, so its first word was capitalized before the article
+    # was dropped; restore that regardless of which word ended up first.
+    if result and result[0].islower():
+        result = result[0].upper() + result[1:]
+
+    return result
 
 
 def build_titling_prompt(windows: list[CandidateWindow], *, retry: bool = False) -> str:
@@ -1641,13 +1678,26 @@ def _titling_selections(
     retry: bool,
 ) -> dict[str, dict[str, Any]] | None:
     window_ids = [f"W{index:03d}" for index in range(1, len(windows) + 1)]
+    prompt = build_titling_prompt(windows, retry=retry)
     try:
         result = call_ollama_clip_titler(
             host,
             model,
-            build_titling_prompt(windows, retry=retry),
+            prompt,
             window_ids=window_ids,
         )
+        # Round 4: the analyze.log rejection line (_accepted_title_and_hook,
+        # below) shows the title *after* grounded_ranker_text() has already
+        # zeroed it out, which is exactly what made round 3's "1/3 kept"
+        # unexplainable after the fact -- a title that looked fine to a
+        # human reader was being discarded downstream, and nothing kept the
+        # model's actual raw answer around to show that. SF_DEBUG_TITLING=1
+        # dumps the untouched prompt/response pair so the next investigation
+        # doesn't have to hand-reconstruct the prompt from a log line again.
+        if os.environ.get("SF_DEBUG_TITLING"):
+            with open("titling_debug.log", "a", encoding="utf-8") as debug_file:
+                debug_file.write(f"=== PROMPT (retry={retry}) ===\n{prompt}\n")
+                debug_file.write(f"=== RESULT ===\n{json.dumps(result, indent=2)}\n\n")
     except (RuntimeError, WindowRankingTimeout) as exc:
         log(f"WARNING: titling pass failed ({exc}); using local titles.")
         return None
@@ -1661,11 +1711,31 @@ def _titling_selections(
 def _accepted_title_and_hook(
     selection: dict[str, Any], window: CandidateWindow
 ) -> tuple[str, str]:
-    title = grounded_ranker_text(selection.get("title", ""), window)
-    if not is_valid_title(title) or is_quote_of_clip(title, window):
+    """Round 4: the batch analyze.log showed *that* 2 of 3 titles were
+    rejected as empty but never *why* they were empty -- turned out
+    grounded_ranker_text() (a separate, earlier filter) was silently
+    discarding a perfectly good model title ("BBQ Donut Scandal Uncovered")
+    before this function ever saw it, and the log line only had the
+    already-empty result to show. That took a live SF_DEBUG_TITLING=1 repro
+    to catch. Log the model's actual title whenever grounding is what
+    discarded it, not just the word-count/quote checks below, so the next
+    investigation doesn't need another debug repro for this specific step."""
+    model_title = " ".join(str(selection.get("title", "") or "").split())
+    title = grounded_ranker_text(model_title, window)
+    if model_title and not title:
+        log(f"  title rejected (not grounded in clip text): {model_title!r}")
+    elif not is_valid_title(title):
+        log(
+            f"  title rejected (word count): {title!r} "
+            f"({len(title.split())} words, need {TITLE_MIN_WORDS}-{TITLE_MAX_WORDS})"
+        )
+        title = ""
+    elif is_quote_of_clip(title, window):
+        log(f"  title rejected (quotes clip): {title!r}")
         title = ""
     hook = grounded_ranker_text(selection.get("hook", ""), window)
     if is_quote_of_clip(hook, window):
+        log(f"  hook rejected (quotes clip): {hook!r}")
         hook = ""
     return title, hook
 

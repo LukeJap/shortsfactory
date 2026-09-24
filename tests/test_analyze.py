@@ -1151,24 +1151,65 @@ def test_shorten_title_to_word_limit_reproduces_round3_live_failures():
     # docs/briefs/brief-signature-style-round3.md item 2: these are the
     # exact two hook-derived "titles" the live test produced (truncated
     # mid-clause by the old character-based fallback) -- both read as
-    # sentence fragments, not titles.
+    # sentence fragments, not titles. Round 4: dropping the leading article
+    # also dropped the sentence's only capital letter ("free sample turns"),
+    # which is fixed below -- these now assert the capitalized form.
     assert (
         analyze.shorten_title_to_word_limit(
             "A free sample turns into a shocking revelation about a beloved treat"
         )
-        == "free sample turns"
+        == "Free sample turns"
     )
     assert (
         analyze.shorten_title_to_word_limit(
             "A desperate search for a refund turns into a wild underwater adventure"
         )
-        == "desperate search"
+        == "Desperate search"
     )
 
 
 def test_shorten_title_to_word_limit_leaves_a_compliant_phrase_untouched():
     assert analyze.shorten_title_to_word_limit("Feud for Food") == "Feud for Food"
     assert analyze.shorten_title_to_word_limit("You want a refund") == "You want a refund"
+
+
+def test_shorten_title_to_word_limit_capitalizes_a_lowercase_result():
+    # Round 4: a hook is always a full sentence, so its only capital letter
+    # sits on the leading article -- dropping that article (the len >
+    # max_words branch above) must not leave the title lowercase.
+    assert analyze.shorten_title_to_word_limit("banana peel causes chaos") == "Banana peel causes chaos"
+    # Applied to whatever the rest of the function produces, not only to
+    # the article-drop case -- a title is never meant to start lowercase.
+    assert analyze.shorten_title_to_word_limit("already fine") == "Already fine"
+    # Already-capitalized input is untouched (no double-processing).
+    assert analyze.shorten_title_to_word_limit("Already Fine") == "Already Fine"
+
+
+def test_shares_content_word_matches_across_a_plural():
+    # Round 4 live repro: the model wrote "BBQ Donut Scandal Uncovered" for
+    # a clip whose transcript only ever says "donuts" -- a title always
+    # paraphrases, so exact-string matching rejected a title that was
+    # genuinely grounded in the clip.
+    assert analyze._shares_content_word(
+        "BBQ Donut Scandal Uncovered",
+        "would you like a free sample of one of my Texas BBQ donuts",
+    )
+
+
+def test_shares_content_word_still_requires_a_real_match():
+    assert not analyze._shares_content_word(
+        "Lost at Sea", "you want a refund talk to that guy"
+    )
+
+
+def test_grounded_ranker_text_keeps_a_plural_grounded_title():
+    window = analyze.CandidateWindow(
+        start=0.0, end=48.0, text="would you like a free sample of my Texas BBQ donuts"
+    )
+    assert (
+        analyze.grounded_ranker_text("BBQ Donut Scandal Uncovered", window)
+        == "BBQ Donut Scandal Uncovered"
+    )
 
 
 def test_shorten_title_to_word_limit_never_returns_more_than_max_words():
