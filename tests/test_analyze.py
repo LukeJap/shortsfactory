@@ -1739,3 +1739,58 @@ def test_add_persistent_emoji_to_selected_clips_attaches_a_choice_when_auto(monk
     assert reason.persistent_emoji == {"emoji": "X", "asset_path": "", "asset_description": ""}
     # Title/hook/sub_scores must survive this pass untouched.
     assert reason.title == "T" and reason.hook == "H"
+
+
+def test_neutral_persistent_emoji_fallback_rotates_and_respects_blocklist():
+    settings = {
+        "neutral_fallback": [
+            {"emoji": "\U0001f610", "asset_path": "", "asset_description": ""},
+            {"emoji": "\U0001f928", "asset_path": "", "asset_description": ""},
+        ]
+    }
+    first = analyze.neutral_persistent_emoji_fallback(settings, frozenset(), 0)
+    second = analyze.neutral_persistent_emoji_fallback(settings, frozenset(), 1)
+    third = analyze.neutral_persistent_emoji_fallback(settings, frozenset(), 2)
+    assert first["emoji"] == "\U0001f610"
+    assert second["emoji"] == "\U0001f928"
+    assert third == first  # rotates back around
+
+    # A blocked entry in the configured set is filtered out, not returned.
+    filtered = analyze.neutral_persistent_emoji_fallback(
+        settings, frozenset({"1f610"}), 0
+    )
+    assert filtered["emoji"] == "\U0001f928"
+
+
+def test_neutral_persistent_emoji_fallback_falls_back_to_builtin_set():
+    # No profile-configured set at all -- round 5's whole point is that this
+    # path must never resolve to nothing (or crash), only to variety.
+    choice = analyze.neutral_persistent_emoji_fallback(None, frozenset(), 0)
+    assert choice["emoji"]
+
+
+def test_add_persistent_emoji_to_selected_clips_uses_neutral_rotation_on_no_match(monkeypatch):
+    # Round 5, item 2 live finding: an empty shortlist (no transcript match)
+    # must not fall through to the profile's single fixed glyph -- it
+    # rotates through neutral_fallback instead, so a batch of no-match
+    # clips gets variety rather than one guaranteed face (1f63f in the
+    # round-4 verification render).
+    monkeypatch.setattr(
+        "visual_emphasis.load_render_settings",
+        lambda: {
+            "persistent_emoji": {
+                "mode": "auto",
+                "emoji": "\U0001f63f",  # the old fixed default -- must not appear below
+                "neutral_fallback": [
+                    {"emoji": "\U0001f610", "asset_path": "", "asset_description": ""},
+                ],
+            }
+        },
+    )
+    monkeypatch.setattr(analyze, "choose_persistent_emoji_for_clip", lambda *a, **k: None)
+    ranked = [
+        (_window(0, 30, "no keyword matches here"), 90, _titled_reason(title="T", hook="H"))
+    ]
+    result = analyze.add_persistent_emoji_to_selected_clips("h", "m", ranked)
+    _window0, _score, reason = result[0]
+    assert reason.persistent_emoji["emoji"] == "\U0001f610"

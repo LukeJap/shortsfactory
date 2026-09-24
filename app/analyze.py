@@ -1981,7 +1981,8 @@ def choose_persistent_emoji_for_clip(
     shortlist itself is empty -- nothing in this clip's transcript matched
     anything, blocklist included -- so an empty shortlist never becomes a
     prompt with nothing to choose from. The caller (not this function)
-    falls back further, to the profile's configured default glyph.
+    falls back further, to neutral_persistent_emoji_fallback()'s rotation
+    (round 5, item 2 -- no longer to one fixed profile-configured glyph).
     """
     shortlist = build_persistent_emoji_shortlist(window_text, blocklist)
     if not shortlist:
@@ -2001,6 +2002,71 @@ def choose_persistent_emoji_for_clip(
     }
 
 
+# Round 5, item 2: with a fixed single per-show persistent emoji (round 1),
+# always the same glyph on every render was the deliberate point, so
+# exempting it from the retirement list made sense. Now that mode "auto"
+# picks per clip, an empty shortlist (nothing in this clip's transcript
+# matched anything) was falling through to that same exempt default on
+# every such clip -- which is exactly the crying cat (1f63f) Luke wants
+# gone, appearing whenever there's no real match rather than only when a
+# show deliberately wants one glyph throughout. A small rotation here
+# means "no match" degrades to variety, not to one guaranteed face.
+DEFAULT_PERSISTENT_EMOJI_NEUTRAL_FALLBACK: tuple[dict[str, str], ...] = (
+    {"emoji": "\U0001f610", "asset_path": "", "asset_description": ""},  # neutral face
+    {"emoji": "\U0001f928", "asset_path": "", "asset_description": ""},  # raised eyebrow
+    {"emoji": "\U0001f62c", "asset_path": "", "asset_description": ""},  # grimacing face
+)
+
+
+def neutral_persistent_emoji_fallback(
+    persistent_emoji_settings: dict[str, Any] | None,
+    blocklist: frozenset[str],
+    index: int,
+) -> dict[str, Any]:
+    """One entry from a small, profile-configurable, blocklist-filtered
+    rotation (persistent_emoji.neutral_fallback, same shape as a shortlist
+    entry) -- used only when choose_persistent_emoji_for_clip() found
+    nothing to pick from. Filtering here too, not just at shortlist-build
+    time, means a retired glyph left in an old profile's neutral_fallback
+    list can't survive either. index (the clip's position in this batch)
+    rotates the pick so a run of no-match clips doesn't repeat one face."""
+    from make_captions import normalized_emoji_identity
+
+    configured = (
+        persistent_emoji_settings.get("neutral_fallback")
+        if isinstance(persistent_emoji_settings, dict)
+        else None
+    )
+    candidates = (
+        configured
+        if isinstance(configured, list) and configured
+        else DEFAULT_PERSISTENT_EMOJI_NEUTRAL_FALLBACK
+    )
+    safe = [
+        entry
+        for entry in candidates
+        if isinstance(entry, dict)
+        and entry.get("emoji")
+        and normalized_emoji_identity(entry["emoji"]) not in blocklist
+    ]
+    if not safe:
+        # The configured set was entirely blocked or missing -- degrade to
+        # the built-in set rather than crash; if even that collides with a
+        # future blocklist addition, the first entry still renders
+        # something rather than leaving the clip with no persistent emoji.
+        safe = [
+            entry
+            for entry in DEFAULT_PERSISTENT_EMOJI_NEUTRAL_FALLBACK
+            if normalized_emoji_identity(entry["emoji"]) not in blocklist
+        ] or [DEFAULT_PERSISTENT_EMOJI_NEUTRAL_FALLBACK[0]]
+    chosen = safe[index % len(safe)]
+    return {
+        "emoji": chosen.get("emoji", ""),
+        "asset_path": chosen.get("asset_path", ""),
+        "asset_description": chosen.get("asset_description", ""),
+    }
+
+
 def add_persistent_emoji_to_selected_clips(
     host: str,
     model: str,
@@ -2016,7 +2082,7 @@ def add_persistent_emoji_to_selected_clips(
     if not ranked:
         return ranked
 
-    from make_captions import resolve_emoji_blocklist
+    from make_captions import normalized_emoji_identity, resolve_emoji_blocklist
     from visual_emphasis import load_render_settings
 
     render_settings = load_render_settings()
@@ -2026,20 +2092,44 @@ def add_persistent_emoji_to_selected_clips(
         if isinstance(persistent_emoji_settings, dict)
         else "fixed"
     )
+    blocklist = resolve_emoji_blocklist(render_settings)
+
     if mode != "auto":
+        # Round 5, item 2: "fixed" is a deliberate one-glyph-every-render
+        # instruction and stays exempt from the retirement list -- but say
+        # so out loud when it's actually overriding something, rather than
+        # silently ship a glyph the user retired elsewhere.
+        fixed_glyph = (
+            str(persistent_emoji_settings.get("emoji", "")).strip()
+            if isinstance(persistent_emoji_settings, dict)
+            else ""
+        )
+        if fixed_glyph and normalized_emoji_identity(fixed_glyph) in blocklist:
+            log(
+                f"NOTE: persistent_emoji.mode is \"fixed\" with glyph {fixed_glyph!r}, "
+                "which is on the retirement list -- honoring it anyway because "
+                "mode=fixed is an explicit override."
+            )
         return ranked
 
-    blocklist = resolve_emoji_blocklist(render_settings)
     started = time.monotonic()
     matched = 0
+    fallback_used = 0
     chosen_summary: list[str] = []
 
     with_emoji: list[tuple[CandidateWindow, int, str]] = []
-    for window, score, reason in ranked:
+    for clip_index, (window, score, reason) in enumerate(ranked):
         hook = reason.hook if isinstance(reason, RankedReason) else ""
         choice = choose_persistent_emoji_for_clip(
             host, model, hook or first_spoken_line(window.text), window.text, blocklist
         )
+        if choice is None:
+            choice = neutral_persistent_emoji_fallback(
+                persistent_emoji_settings, blocklist, clip_index
+            )
+            fallback_used += 1
+        else:
+            matched += 1
         new_reason = RankedReason(str(reason))
         new_reason.title = reason.title if isinstance(reason, RankedReason) else ""
         new_reason.hook = hook
@@ -2047,14 +2137,13 @@ def add_persistent_emoji_to_selected_clips(
             reason.sub_scores if isinstance(reason, RankedReason) else {}
         )
         new_reason.persistent_emoji = choice
-        if choice is not None:
-            matched += 1
-            chosen_summary.append(choice["asset_description"] or choice["emoji"])
+        chosen_summary.append(choice["asset_description"] or choice["emoji"])
         with_emoji.append((window, score, new_reason))
 
     log(
         f"Persistent emoji pass completed in {time.monotonic() - started:.1f}s: "
-        f"{matched}/{len(ranked)} clip(s) matched something in their own transcript "
+        f"{matched}/{len(ranked)} clip(s) matched something in their own transcript, "
+        f"{fallback_used} used the neutral rotation "
         f"({', '.join(chosen_summary) or 'none'})."
     )
     return with_emoji
