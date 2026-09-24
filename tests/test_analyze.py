@@ -1147,6 +1147,42 @@ def test_title_ending_in_a_period_or_outside_the_word_range_is_rejected():
     assert analyze.is_valid_title("Who really pays here?")
 
 
+def test_shorten_title_to_word_limit_reproduces_round3_live_failures():
+    # docs/briefs/brief-signature-style-round3.md item 2: these are the
+    # exact two hook-derived "titles" the live test produced (truncated
+    # mid-clause by the old character-based fallback) -- both read as
+    # sentence fragments, not titles.
+    assert (
+        analyze.shorten_title_to_word_limit(
+            "A free sample turns into a shocking revelation about a beloved treat"
+        )
+        == "free sample turns"
+    )
+    assert (
+        analyze.shorten_title_to_word_limit(
+            "A desperate search for a refund turns into a wild underwater adventure"
+        )
+        == "desperate search"
+    )
+
+
+def test_shorten_title_to_word_limit_leaves_a_compliant_phrase_untouched():
+    assert analyze.shorten_title_to_word_limit("Feud for Food") == "Feud for Food"
+    assert analyze.shorten_title_to_word_limit("You want a refund") == "You want a refund"
+
+
+def test_shorten_title_to_word_limit_never_returns_more_than_max_words():
+    result = analyze.shorten_title_to_word_limit(
+        "one two three four five six seven eight", max_words=4
+    )
+    assert len(result.split()) <= 4
+
+
+def test_shorten_title_to_word_limit_handles_empty_input():
+    assert analyze.shorten_title_to_word_limit("") == ""
+    assert analyze.shorten_title_to_word_limit("   ") == ""
+
+
 def test_band_quota_returns_two_clips_of_45s_or_longer_when_pool_allows():
     ranked = [(_window(i * 100, i * 100 + 25, f"short {i}"), 90 - i, "") for i in range(6)] + [
         (_window(700 + i * 100, 700 + i * 100 + 50, f"mid {i}"), 40 - i, "") for i in range(3)
@@ -1471,6 +1507,39 @@ def test_sub_scores_survive_normalization_into_analysis_candidates():
         assert normalized[0][field] == value
 
 
+def test_persistent_emoji_survives_normalization_into_analysis_candidates():
+    # Round 3, item 6 live-tested as "2/3 clip(s) matched" in analyze.py's
+    # own log, but every clip's batch metadata showed persistent_emoji:
+    # None -- normalize_candidate_clip() rebuilds the candidate dict from
+    # an explicit field list (the same failure mode RENDER_SETTINGS_KEYS
+    # hit in the first signature-style brief) and silently dropped it.
+    windows = [_window(0, 30, "The fire spread fast.")]
+    reason = _titled_reason(title="Free Sample", hook="It caught fire.")
+    reason.persistent_emoji = {
+        "emoji": "talktowall",
+        "asset_path": "assets/emoji/talktowall.png",
+        "asset_description": "talktowall",
+    }
+    ranked = [(windows[0], 85, reason)]
+
+    clips = analyze.candidate_clips_from_ranked_windows(ranked, {})
+    assert clips[0]["persistent_emoji"] == reason.persistent_emoji
+
+    normalized = analyze.normalize_candidate_clips(clips, windows, {})
+    assert normalized[0]["persistent_emoji"] == reason.persistent_emoji
+
+
+def test_persistent_emoji_absent_when_no_match_survives_as_absent():
+    windows = [_window(0, 30, "Nothing here matches anything.")]
+    ranked = [(windows[0], 85, _titled_reason(title="Nothing Here", hook="A quiet day."))]
+
+    clips = analyze.candidate_clips_from_ranked_windows(ranked, {})
+    assert "persistent_emoji" not in clips[0]
+
+    normalized = analyze.normalize_candidate_clips(clips, windows, {})
+    assert "persistent_emoji" not in normalized[0]
+
+
 def test_detailed_request_without_sub_scores_logs_a_warning(monkeypatch):
     logs = []
     monkeypatch.setattr(analyze, "log", logs.append)
@@ -1487,3 +1556,145 @@ def test_detailed_request_without_sub_scores_logs_a_warning(monkeypatch):
     )
 
     assert any("without any" in line and "WARNING" in line for line in logs)
+
+
+# ---- Signature style, round 3, item 6: per-clip persistent emoji ----------
+
+def test_build_persistent_emoji_shortlist_counts_and_excludes_blocklist():
+    text = "The fire spread fast. Everyone was on fire about it, honestly on fire."
+    shortlist = analyze.build_persistent_emoji_shortlist(text)
+    fire_entries = [e for e in shortlist if e["emoji"] == analyze_emoji_map()["fire"]]
+    assert len(fire_entries) == 1
+    assert fire_entries[0]["match_count"] == 3
+
+    blocked = analyze.build_persistent_emoji_shortlist(
+        text, blocklist=frozenset({"1f525"})
+    )
+    assert not any(e["emoji"] == analyze_emoji_map()["fire"] for e in blocked)
+
+
+def analyze_emoji_map():
+    from make_captions import EMOJI_MAP
+
+    return EMOJI_MAP
+
+
+def test_build_persistent_emoji_shortlist_prefers_local_asset_over_glyph(monkeypatch):
+    import make_captions
+
+    fake_asset = {
+        "path": make_captions.ROOT / "assets" / "emoji" / "talktowall.png",
+        "description": "talktowall",
+        "description_words": {"talktowall"},
+        "trigger_words": {"fire"},
+    }
+    monkeypatch.setattr(make_captions, "LOCAL_ASSET_CACHE", [fake_asset])
+
+    shortlist = analyze.build_persistent_emoji_shortlist("The fire spread fast.")
+    assert shortlist[0]["kind"] == "local"
+    assert shortlist[0]["asset_description"] == "talktowall"
+
+
+def test_build_persistent_emoji_shortlist_empty_for_no_matches():
+    assert analyze.build_persistent_emoji_shortlist("Nothing here matches anything.") == []
+
+
+def test_build_persistent_emoji_prompt_has_no_worked_example():
+    shortlist = [{"emoji": "x", "asset_description": "fire reaction"}]
+    prompt = analyze.build_persistent_emoji_prompt("A hook line.", shortlist)
+    assert "1. fire reaction" in prompt
+    assert "A hook line." in prompt
+    # No {"index": ...} or similarly shaped worked example anywhere.
+    assert "{" not in prompt and "}" not in prompt
+
+
+def test_call_ollama_persistent_emoji_pick_degrades_on_any_failure(monkeypatch):
+    monkeypatch.setattr(
+        analyze,
+        "request_json",
+        lambda *a, **k: (_ for _ in ()).throw(TimeoutError("slow")),
+    )
+    assert analyze.call_ollama_persistent_emoji_pick("h", "m", "prompt", 3) is None
+
+
+def test_call_ollama_persistent_emoji_pick_rejects_out_of_range_index(monkeypatch):
+    monkeypatch.setattr(
+        analyze,
+        "request_json",
+        lambda *a, **k: {"response": '{"index": 9}'},
+    )
+    assert analyze.call_ollama_persistent_emoji_pick("h", "m", "prompt", 3) is None
+
+
+def test_call_ollama_persistent_emoji_pick_returns_a_valid_index(monkeypatch):
+    monkeypatch.setattr(
+        analyze,
+        "request_json",
+        lambda *a, **k: {"response": '{"index": 2}'},
+    )
+    assert analyze.call_ollama_persistent_emoji_pick("h", "m", "prompt", 3) == 2
+
+
+def test_choose_persistent_emoji_for_clip_none_when_shortlist_empty(monkeypatch):
+    monkeypatch.setattr(
+        analyze, "call_ollama_persistent_emoji_pick", lambda *a, **k: 1
+    )
+    assert (
+        analyze.choose_persistent_emoji_for_clip(
+            "h", "m", "hook", "nothing matches anything here"
+        )
+        is None
+    )
+
+
+def test_choose_persistent_emoji_for_clip_degrades_to_shortlist_top(monkeypatch):
+    monkeypatch.setattr(
+        analyze, "call_ollama_persistent_emoji_pick", lambda *a, **k: None
+    )
+    choice = analyze.choose_persistent_emoji_for_clip(
+        "h", "m", "hook", "The fire spread fast and everyone loved it."
+    )
+    assert choice is not None
+    assert choice["emoji"] == analyze_emoji_map()["fire"]
+
+
+def test_add_persistent_emoji_to_selected_clips_skips_when_mode_is_not_auto(monkeypatch):
+    monkeypatch.setattr(
+        "visual_emphasis.load_render_settings",
+        lambda: {"persistent_emoji": {"mode": "fixed"}},
+    )
+    called = []
+    monkeypatch.setattr(
+        analyze,
+        "choose_persistent_emoji_for_clip",
+        lambda *a, **k: called.append(1),
+    )
+    ranked = [(_window(0, 30, "The fire spread."), 90, _titled_reason(title="X", hook="Y"))]
+    result = analyze.add_persistent_emoji_to_selected_clips("h", "m", ranked)
+    assert result == ranked
+    assert called == []
+
+
+def test_add_persistent_emoji_to_selected_clips_defaults_to_fixed_when_absent(monkeypatch):
+    monkeypatch.setattr("visual_emphasis.load_render_settings", lambda: {})
+    ranked = [(_window(0, 30, "The fire spread."), 90, _titled_reason(title="X", hook="Y"))]
+    result = analyze.add_persistent_emoji_to_selected_clips("h", "m", ranked)
+    assert result == ranked
+
+
+def test_add_persistent_emoji_to_selected_clips_attaches_a_choice_when_auto(monkeypatch):
+    monkeypatch.setattr(
+        "visual_emphasis.load_render_settings",
+        lambda: {"persistent_emoji": {"mode": "auto"}},
+    )
+    monkeypatch.setattr(
+        analyze,
+        "choose_persistent_emoji_for_clip",
+        lambda *a, **k: {"emoji": "X", "asset_path": "", "asset_description": ""},
+    )
+    ranked = [(_window(0, 30, "The fire spread."), 90, _titled_reason(title="T", hook="H"))]
+    result = analyze.add_persistent_emoji_to_selected_clips("h", "m", ranked)
+    _window0, _score, reason = result[0]
+    assert reason.persistent_emoji == {"emoji": "X", "asset_path": "", "asset_description": ""}
+    # Title/hook/sub_scores must survive this pass untouched.
+    assert reason.title == "T" and reason.hook == "H"

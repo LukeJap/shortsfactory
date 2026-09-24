@@ -22,6 +22,7 @@
 
   "persistent_emoji": {
     "enabled": true,
+    "mode": "auto",
     "emoji": "😿",
     "position_x": 0.769,
     "position_y": 0.217,

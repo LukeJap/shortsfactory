@@ -1212,6 +1212,10 @@ class RankedReason(str):
     title: str = ""
     hook: str = ""
     sub_scores: dict[str, int]
+    # Signature-style briefs, round 3, item 6: the per-clip persistent-emoji
+    # choice (see choose_persistent_emoji_for_clip()), or None when the
+    # profile's persistent_emoji.mode isn't "auto" or nothing matched.
+    persistent_emoji: dict[str, Any] | None = None
 
 
 def _shares_content_word(candidate: str, source_text: str) -> bool:
@@ -1546,6 +1550,51 @@ def title_from_hook(hook: str) -> str:
     return hook.strip().rstrip(".!?")
 
 
+# Signature-style briefs, round 3, item 2: a hook is a full sentence ("A
+# free sample turns into a shocking revelation about a beloved treat"), and
+# title_from_hook() above only strips trailing punctuation -- it was never
+# length-constrained. Two of three clips in the round-3 live test got a
+# hook-shaped "title" this way, truncated mid-clause at the batch layer,
+# which read as a rendering bug. is_valid_title()'s 2-4 word range only ever
+# gated the *model's own* title output; a hook-derived fallback bypassed it
+# entirely. shorten_title_to_word_limit() is the mechanical fix rule 5 calls
+# for: an 8B model counting its own words is exactly the kind of judgment
+# Python should do instead of asking the model to retry indefinitely.
+_TITLE_LEADING_ARTICLES = {"a", "an", "the"}
+_TITLE_DANGLING_TRAILING_WORDS = {
+    "a", "an", "the", "to", "into", "for", "of", "with", "and", "or", "but",
+    "in", "on", "at", "from", "by", "is", "was", "that",
+}
+
+
+def shorten_title_to_word_limit(
+    phrase: str, max_words: int = TITLE_MAX_WORDS, min_words: int = 1
+) -> str:
+    """Reduce a phrase (typically a hook sentence) to at most max_words,
+    by rule rather than by character count: drop a single leading article,
+    keep the first content-word run, then drop trailing function words a
+    hard cut left dangling ("...turns into" -> "...turns"). Never quotes
+    the clip more than the input already did -- this only removes words,
+    it doesn't add or reorder any."""
+
+    words = phrase.strip().split()
+    if not words:
+        return ""
+
+    if len(words) > max_words and words[0].strip(".,!?").lower() in _TITLE_LEADING_ARTICLES:
+        words = words[1:]
+
+    words = words[:max_words]
+
+    while (
+        len(words) > min_words
+        and words[-1].strip(".,!?").lower() in _TITLE_DANGLING_TRAILING_WORDS
+    ):
+        words = words[:-1]
+
+    return " ".join(words).rstrip(",.;:")
+
+
 def build_titling_prompt(windows: list[CandidateWindow], *, retry: bool = False) -> str:
     clips = "\n\n".join(
         f"W{index:03d} ({window.duration_seconds:.0f}s): "
@@ -1675,6 +1724,270 @@ def title_selected_clips(
         f"{model_titles}/{len(ranked)} model titles kept."
     )
     return titled
+
+
+# ---------------------------------------------------------------------
+# Signature-style briefs, round 3, item 6: a per-clip persistent emoji,
+# picked from what the clip's own transcript actually contains instead of
+# one fixed glyph for every clip in a batch. Two rules from the
+# scoring-pipeline section apply directly: counting is Python's job (rule
+# 5) and one judgment per request (rule 2) -- so this is a Python-built
+# shortlist plus a single, separate Ollama call per clip, never folded into
+# the titling call above.
+# ---------------------------------------------------------------------
+
+PERSISTENT_EMOJI_SHORTLIST_MAX = 8
+PERSISTENT_EMOJI_NUM_PREDICT = 16
+
+
+def build_persistent_emoji_shortlist(
+    window_text: str,
+    blocklist: frozenset[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Every EMOJI_MAP glyph and local reaction asset matched anywhere in
+    this clip's transcript text, excluding the blocklist, aggregated by
+    identity with a match count -- counting, so Python does it (rule 5).
+
+    match_count is the only ranking/tie-break signal here. Round 3 also
+    asked for "the emphasis score of its matched word" as a second signal,
+    but real emphasis (classify_word() in make_captions.py) needs per-word
+    timing data this clip-discovery stage doesn't carry (CandidateWindow is
+    just start/end/text) -- building that integration for a tie-breaker on
+    the largest item in this round would be scope creep, so match_count
+    alone decides both the prompt's presentation order and the no-model-
+    call/failed-call fallback (choose_persistent_emoji_for_clip() below).
+    """
+    from make_captions import (
+        EMOJI_MAP,
+        clean_word,
+        find_local_reaction_asset,
+        normalized_emoji_identity,
+        relative_asset_path,
+    )
+
+    blocklist = blocklist or frozenset()
+    counts: dict[str, dict[str, Any]] = {}
+
+    for raw_word in re.findall(r"[A-Za-z']+", window_text or ""):
+        cleaned = clean_word(raw_word)
+        if not cleaned:
+            continue
+
+        local_asset = find_local_reaction_asset(cleaned, blocklist)
+        if local_asset:
+            identity = str(local_asset["path"].stem).lower()
+            entry = counts.setdefault(
+                identity,
+                {
+                    "emoji": local_asset["description"],
+                    "asset_path": relative_asset_path(local_asset["path"]),
+                    "asset_description": local_asset["description"],
+                    "kind": "local",
+                    "match_count": 0,
+                },
+            )
+            entry["match_count"] += 1
+            continue
+
+        glyph = EMOJI_MAP.get(cleaned)
+        if glyph is None:
+            continue
+        identity = normalized_emoji_identity(glyph)
+        if identity in blocklist:
+            continue
+        entry = counts.setdefault(
+            identity,
+            {
+                "emoji": glyph,
+                "asset_path": "",
+                "asset_description": "",
+                "kind": "glyph",
+                "match_count": 0,
+            },
+        )
+        entry["match_count"] += 1
+
+    # Prefer a local reaction asset over a plain glyph when both are on the
+    # shortlist -- round 3: "the reference's persistent emoji is a
+    # reaction-style image, and that is the look you are matching" -- then
+    # by match count.
+    shortlist = sorted(
+        counts.values(),
+        key=lambda entry: (entry["kind"] != "local", -entry["match_count"]),
+    )
+    return shortlist[:PERSISTENT_EMOJI_SHORTLIST_MAX]
+
+
+def build_persistent_emoji_prompt(hook: str, shortlist: list[dict[str, Any]]) -> str:
+    """No worked examples (rule 1) -- a numbered list of the clip's own
+    matches is not an example the model could copy the shape of, but a
+    full input/output example would be."""
+    lines = "\n".join(
+        f"{index}. {entry['asset_description'] or entry['emoji']}"
+        for index, entry in enumerate(shortlist, start=1)
+    )
+    return (
+        f"This clip's hook: {hook}\n\n"
+        "Pick the reaction below that best fits this clip's overall tone. "
+        "Reply with only its number.\n\n"
+        f"{lines}"
+    )
+
+
+def persistent_emoji_json_schema(shortlist_size: int) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["index"],
+        "properties": {
+            "index": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": shortlist_size,
+            },
+        },
+    }
+
+
+def call_ollama_persistent_emoji_pick(
+    host: str,
+    model: str,
+    prompt: str,
+    shortlist_size: int,
+) -> int | None:
+    """One judgment per request (rule 2), separate from titling. Returns
+    the 1-based shortlist index, or None on any failure (network, timeout,
+    malformed JSON, an out-of-range value) -- degrade, never abort (rule
+    6): the caller falls back to the shortlist's own top entry rather than
+    retrying or failing the clip.
+    """
+    payload = {
+        "model": model,
+        "prompt": prompt,
+        "stream": False,
+        "format": persistent_emoji_json_schema(shortlist_size),
+        "keep_alive": "10m",
+        "options": {
+            "temperature": 0,
+            "top_p": 0.9,
+            "num_ctx": RANKING_NUM_CTX,
+            "num_predict": PERSISTENT_EMOJI_NUM_PREDICT,
+        },
+    }
+    try:
+        response = request_json(
+            f"{host}/api/generate",
+            payload=payload,
+            timeout=ranking_timeout(PERSISTENT_EMOJI_NUM_PREDICT),
+        )
+        response_text = str(response.get("response", "")).strip()
+        parsed = extract_json_object(response_text)
+        index = int(parsed.get("index"))
+    except (
+        HTTPError,
+        URLError,
+        TimeoutError,
+        json.JSONDecodeError,
+        ValueError,
+        TypeError,
+        OSError,
+    ):
+        return None
+    if not (1 <= index <= shortlist_size):
+        return None
+    return index
+
+
+def choose_persistent_emoji_for_clip(
+    host: str,
+    model: str,
+    hook: str,
+    window_text: str,
+    blocklist: frozenset[str] | None = None,
+) -> dict[str, Any] | None:
+    """Full item-6 pipeline for one clip: Python shortlist, one model call,
+    degrade to the shortlist's own top entry (highest match count,
+    local-asset-preferred) on any model failure. Returns None only when the
+    shortlist itself is empty -- nothing in this clip's transcript matched
+    anything, blocklist included -- so an empty shortlist never becomes a
+    prompt with nothing to choose from. The caller (not this function)
+    falls back further, to the profile's configured default glyph.
+    """
+    shortlist = build_persistent_emoji_shortlist(window_text, blocklist)
+    if not shortlist:
+        return None
+
+    index = call_ollama_persistent_emoji_pick(
+        host,
+        model,
+        build_persistent_emoji_prompt(hook, shortlist),
+        len(shortlist),
+    )
+    chosen = shortlist[index - 1] if index is not None else shortlist[0]
+    return {
+        "emoji": chosen["emoji"],
+        "asset_path": chosen["asset_path"],
+        "asset_description": chosen["asset_description"],
+    }
+
+
+def add_persistent_emoji_to_selected_clips(
+    host: str,
+    model: str,
+    ranked: list[tuple[CandidateWindow, int, str]],
+) -> list[tuple[CandidateWindow, int, str]]:
+    """Attach a per-clip persistent-emoji choice to each already-titled
+    clip, only when the profile actually asked for one -- persistent_emoji.
+    mode: "auto" in render_settings.json (defaulting to "fixed", so
+    profiles/default.json and any profile written before this feature
+    behave exactly as before, and no Ollama call happens when nothing will
+    use its result).
+    """
+    if not ranked:
+        return ranked
+
+    from make_captions import resolve_emoji_blocklist
+    from visual_emphasis import load_render_settings
+
+    render_settings = load_render_settings()
+    persistent_emoji_settings = render_settings.get("persistent_emoji")
+    mode = (
+        str(persistent_emoji_settings.get("mode", "fixed")).strip().lower()
+        if isinstance(persistent_emoji_settings, dict)
+        else "fixed"
+    )
+    if mode != "auto":
+        return ranked
+
+    blocklist = resolve_emoji_blocklist(render_settings)
+    started = time.monotonic()
+    matched = 0
+    chosen_summary: list[str] = []
+
+    with_emoji: list[tuple[CandidateWindow, int, str]] = []
+    for window, score, reason in ranked:
+        hook = reason.hook if isinstance(reason, RankedReason) else ""
+        choice = choose_persistent_emoji_for_clip(
+            host, model, hook or first_spoken_line(window.text), window.text, blocklist
+        )
+        new_reason = RankedReason(str(reason))
+        new_reason.title = reason.title if isinstance(reason, RankedReason) else ""
+        new_reason.hook = hook
+        new_reason.sub_scores = dict(
+            reason.sub_scores if isinstance(reason, RankedReason) else {}
+        )
+        new_reason.persistent_emoji = choice
+        if choice is not None:
+            matched += 1
+            chosen_summary.append(choice["asset_description"] or choice["emoji"])
+        with_emoji.append((window, score, new_reason))
+
+    log(
+        f"Persistent emoji pass completed in {time.monotonic() - started:.1f}s: "
+        f"{matched}/{len(ranked)} clip(s) matched something in their own transcript "
+        f"({', '.join(chosen_summary) or 'none'})."
+    )
+    return with_emoji
 
 
 SIMPLE_CALIBRATION_BLOCK = """Score calibration:
@@ -2476,7 +2789,8 @@ def rank_exact_minute_windows(
         target_clip_count,
         source_duration=source_end,
     )
-    return title_selected_clips(host, model, selected)
+    titled = title_selected_clips(host, model, selected)
+    return add_persistent_emoji_to_selected_clips(host, model, titled)
 
 def snap_boundary_to_segment_edge(
     boundary: float,
@@ -2555,6 +2869,9 @@ def candidate_clips_from_ranked_windows(
         # A plain str has a .title() method, so only trust RankedReason attrs.
         ranker_title = reason.title if isinstance(reason, RankedReason) else ""
         ranker_hook = reason.hook if isinstance(reason, RankedReason) else ""
+        ranker_persistent_emoji = (
+            reason.persistent_emoji if isinstance(reason, RankedReason) else None
+        )
 
         # Task 17 defect 2: is_quote_of_clip() already ran once, in
         # title_selected_clips(), against raw_window -- the mechanical window
@@ -2573,7 +2890,18 @@ def candidate_clips_from_ranked_windows(
         # another name. Prefer the accepted hook (already quote-guarded
         # above); only when neither is usable does the title become an
         # explicit placeholder, visibly wrong rather than quietly wrong.
-        title = ranker_title or title_from_hook(ranker_hook) or UNTITLED_CLIP_TITLE
+        #
+        # ranker_title already passed is_valid_title()'s 2-4 word range in
+        # _accepted_title_and_hook() -- a hook-derived fallback never did,
+        # so it's the one that needs shorten_title_to_word_limit() (round 3,
+        # item 2). A hook is a full sentence; without this, the fallback
+        # title read as a sentence fragment, not a title.
+        hook_title = (
+            shorten_title_to_word_limit(title_from_hook(ranker_hook))
+            if ranker_hook
+            else ""
+        )
+        title = ranker_title or hook_title or UNTITLED_CLIP_TITLE
 
         candidate = {
             "start_timestamp": format_timestamp(window.start),
@@ -2587,6 +2915,8 @@ def candidate_clips_from_ranked_windows(
             # only a real, non-generic model reason is kept.
             "reason": grounded_reason,
         }
+        if ranker_persistent_emoji:
+            candidate["persistent_emoji"] = ranker_persistent_emoji
 
         # A rejected/missing hook stays empty: the local fallback generators
         # return transcript excerpts, which is exactly what the quote guard
@@ -2906,6 +3236,14 @@ def normalize_candidate_clip(
         )
         if value is not None:
             candidate[field] = value
+    # Round 3, item 6: candidate_clips_from_ranked_windows() already set
+    # this (or left it absent) before this normalization pass runs -- this
+    # function rebuilds `candidate` as a fresh dict from an explicit field
+    # list, so anything not named here is silently dropped. That already
+    # happened once (RENDER_SETTINGS_KEYS, first signature-style brief);
+    # this is the same failure mode in a different whitelist.
+    if isinstance(raw_candidate.get("persistent_emoji"), dict):
+        candidate["persistent_emoji"] = raw_candidate["persistent_emoji"]
     if has_generic_editor_language(candidate["description"]):
         candidate["description"] = truncate_for_prompt(window.text, 180)
     if is_generic_hook(candidate["hook"]):

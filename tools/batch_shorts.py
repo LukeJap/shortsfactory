@@ -203,6 +203,7 @@ def render_settings_payload(
     source: Path | None = None,
     selection_start: float | None = None,
     selection_end: float | None = None,
+    persistent_emoji_choice: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload = {key: profile[key] for key in RENDER_SETTINGS_KEYS if key in profile}
     if payload.get("caption_position_y") is None:
@@ -210,6 +211,29 @@ def render_settings_payload(
         # is actually set, so the default falls back to render.py's own
         # MarginV-based placement instead of an explicit None.
         payload.pop("caption_position_y", None)
+
+    # Round 3, item 6: a per-clip persistent-emoji choice (analyze.py's
+    # add_persistent_emoji_to_selected_clips(), only produced when the
+    # profile's own persistent_emoji.mode is "auto") overrides *a copy* of
+    # the profile's persistent_emoji block, never the profile dict itself --
+    # profile_hash() is computed once from the original profile and has to
+    # keep describing the locked settings applied to every clip, not this
+    # one clip's roll of the dice.
+    profile_persistent_emoji = profile.get("persistent_emoji")
+    if (
+        persistent_emoji_choice
+        and isinstance(profile_persistent_emoji, dict)
+        and str(profile_persistent_emoji.get("mode", "fixed")).strip().lower() == "auto"
+    ):
+        merged_persistent_emoji = dict(profile_persistent_emoji)
+        merged_persistent_emoji["emoji"] = persistent_emoji_choice.get(
+            "emoji", merged_persistent_emoji.get("emoji", "")
+        )
+        merged_persistent_emoji["asset_path"] = persistent_emoji_choice.get("asset_path", "")
+        merged_persistent_emoji["asset_description"] = persistent_emoji_choice.get(
+            "asset_description", ""
+        )
+        payload["persistent_emoji"] = merged_persistent_emoji
 
     if source is not None and selection_start is not None and selection_end is not None:
         # Lets render.py's STEP 2 (run_transcript_step -> source_transcript_
@@ -233,6 +257,7 @@ def apply_profile(
     source: Path | None = None,
     selection_start: float | None = None,
     selection_end: float | None = None,
+    persistent_emoji_choice: dict[str, Any] | None = None,
 ) -> None:
     """Write output/render_settings.json from the locked profile plus this
     clip's selection. The profile is the roadmap's "locked editing profile":
@@ -247,6 +272,7 @@ def apply_profile(
             source=source,
             selection_start=selection_start,
             selection_end=selection_end,
+            persistent_emoji_choice=persistent_emoji_choice,
         )
     )
 
@@ -460,6 +486,12 @@ def render_one_clip(
         "slug": slug,
         "title": candidate.get("title", ""),
         "hook": candidate.get("hook", ""),
+        # Round 3, item 6: which per-clip persistent emoji was chosen (None
+        # means this clip's shortlist was empty and the profile's own
+        # configured default applied instead) -- recorded for the same
+        # traceability reason profile_hash is, since this is a data-driven
+        # per-clip decision the locked profile alone doesn't describe.
+        "persistent_emoji": candidate.get("persistent_emoji"),
         "score": candidate.get("score"),
         "sub_scores": {field: candidate[field] for field in RUBRIC_FIELDS if field in candidate},
         "start_timestamp": start,
@@ -489,6 +521,7 @@ def render_one_clip(
             source=source,
             selection_start=selection_start,
             selection_end=selection_end,
+            persistent_emoji_choice=candidate.get("persistent_emoji"),
         )
     except Exception as exc:  # profile write must never crash the batch
         entry["error"] = f"Could not write render_settings.json: {exc}"
@@ -605,6 +638,13 @@ def main(argv: list[str] | None = None) -> int:
     log(f"Profile: {profile_path} ({phash})")
     log(f"Output directory: {out_dir}")
     log()
+
+    # Round 3, item 6: analyze.py's persistent-emoji pass reads render_
+    # settings.json for persistent_emoji.mode and the emoji blocklist, so
+    # the profile has to reach disk before clip discovery runs, not just
+    # before each clip's render. No source/selection yet -- this clip
+    # discovery pass covers the whole episode, not one clip's slice.
+    apply_profile(profile)
 
     log("Running clip discovery...")
     analyze_log = out_dir / "analyze.log"

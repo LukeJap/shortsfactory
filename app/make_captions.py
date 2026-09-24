@@ -1477,26 +1477,47 @@ def choose_emoji_events(
     # above, so it is never counted against effective_max, the gap floor, or
     # used_emojis (a roaming emoji of the same glyph is still allowed).
     if persistent_emoji and persistent_emoji.get("enabled"):
+        persistent_asset_path = str(persistent_emoji.get("asset_path", "")).strip()
         persistent_glyph = str(persistent_emoji.get("emoji", "")).strip()
-        if persistent_glyph:
-            final_events.append(
-                {
-                    "start": 0.0,
-                    "end": clip_duration,
-                    "emoji": persistent_glyph,
-                    "matched_word": "persistent",
-                    "origin": "persistent",
-                    "position_x": coerce_emoji_fraction(
-                        persistent_emoji.get("position_x", 0.5)
-                    ),
-                    "position_y": coerce_emoji_fraction(
-                        persistent_emoji.get("position_y", 0.1)
-                    ),
-                    "scale": coerce_emoji_scale(
-                        persistent_emoji.get("scale", 1.0)
-                    ),
-                }
-            )
+        if persistent_asset_path or persistent_glyph:
+            persistent_event = {
+                "start": 0.0,
+                "end": clip_duration,
+                # A local reaction asset's "emoji" is its description (e.g.
+                # "talktowall"), matching what find_emoji() already puts
+                # here for a roaming local-asset match -- prepare_emoji_
+                # events()/resolve_event_asset() resolve the actual image
+                # from asset_path, not this field.
+                "emoji": persistent_glyph or persistent_emoji.get(
+                    "asset_description", ""
+                ),
+                "matched_word": "persistent",
+                "origin": "persistent",
+                "position_x": coerce_emoji_fraction(
+                    persistent_emoji.get("position_x", 0.5)
+                ),
+                "position_y": coerce_emoji_fraction(
+                    persistent_emoji.get("position_y", 0.1)
+                ),
+                "scale": coerce_emoji_scale(
+                    persistent_emoji.get("scale", 1.0)
+                ),
+            }
+            # Round 3, item 6: a per-clip choice can be a local reaction
+            # asset, not just a Twemoji glyph. Without carrying these
+            # through, resolve_event_asset() finds nothing, download_emoji()
+            # is asked to fetch a description string as if it were a
+            # codepoint, and the event silently disappears from
+            # prepare_emoji_events() -- no crash, no warning, just a clip
+            # with no persistent emoji.
+            if persistent_asset_path:
+                persistent_event["asset_path"] = persistent_asset_path
+                if persistent_emoji.get("asset_description"):
+                    persistent_event["asset_description"] = persistent_emoji[
+                        "asset_description"
+                    ]
+                persistent_event["asset_type"] = "local"
+            final_events.append(persistent_event)
 
     return final_events
 
