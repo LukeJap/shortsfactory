@@ -13,8 +13,20 @@ from render import (
 def test_caption_filter_fragment_matches_final_caption_style():
     assert caption_filter_fragment() == (
         "subtitles=output/captions.ass:"
-        "force_style='Alignment=2,MarginL=110,MarginR=180,MarginV=980'"
+        f"force_style='Alignment=2,MarginL={CAPTION_SAFE_MARGIN_LEFT},"
+        f"MarginR={CAPTION_SAFE_MARGIN_RIGHT},MarginV=600'"
     )
+
+
+def test_caption_center_is_on_axis():
+    # Signature-style briefs, round 3: 110/180 centred a caption box at
+    # 0.4676 of the canvas -- measurably left of centre in a live render,
+    # not a rendering artifact. Locks the fix (symmetric margins) so this
+    # can't silently drift back to an asymmetric pair.
+    center_x = (
+        CAPTION_SAFE_MARGIN_LEFT + (OUTPUT_WIDTH - CAPTION_SAFE_MARGIN_RIGHT)
+    ) / 2 / OUTPUT_WIDTH
+    assert abs(center_x - 0.5) <= 0.005
 
 
 def test_center_position_is_unaffected():

@@ -7,9 +7,11 @@ caption block position override (\\pos() tag, clamped to the safe drag
 range shared with the GUI preview -- see caption_position_override_tag()
 and render.py's clamp_caption_drag_position()) and the merge logic that
 carries a manually-dragged emoji position/content forward across a
-re-render (apply_emoji_position_overrides()). Note: the actual default
-caption position at burn time comes from render.py's force_style, not
-this file's own MARGIN_V -- see the comment on that constant below.
+re-render (apply_emoji_position_overrides()). Note: a Dialogue line's own
+MarginV always wins over render.py's force_style (a per-event override
+beats the style it modifies) -- so the position actually burned comes from
+this file's effective_caption_margin_v(), not force_style. See that
+function's docstring for the round-3 history of getting this backwards.
 """
 
 from __future__ import annotations
@@ -64,6 +66,8 @@ except ImportError:
 
 try:
     from .render import (
+        CAPTION_SAFE_MARGIN_LEFT,
+        CAPTION_SAFE_MARGIN_RIGHT,
         OUTPUT_HEIGHT,
         OUTPUT_WIDTH,
         caption_anchor_y_px,
@@ -72,6 +76,8 @@ try:
     )
 except ImportError:
     from render import (
+        CAPTION_SAFE_MARGIN_LEFT,
+        CAPTION_SAFE_MARGIN_RIGHT,
         OUTPUT_HEIGHT,
         OUTPUT_WIDTH,
         caption_anchor_y_px,
@@ -139,20 +145,23 @@ MAX_WORDS = 3
 
 FONT_SIZE = 78
 
-# Written into each Dialogue line's own MarginV field below, but this is
-# NOT what actually determines the default caption position in a real
-# render: render.py's burn_captions() (STEP 8) burns with its own
-# force_style='...MarginV=980...' (CAPTION_SAFE_MARGIN_BOTTOM), which
-# completely overrides a Dialogue line's per-line MarginV. This constant
-# only matters if captions.ass is ever rendered directly without going
-# through that burn step (e.g. previewed in a standalone media player).
-# A caption_position_x/y override (caption_position_override_tag() below)
-# is unaffected either way -- ASS \pos() bypasses margin-based placement
-# entirely, regardless of which MarginV would otherwise apply. See
-# gui_app/mixins/caption_preview.py for the GUI-side placement-editor
-# preview, which correctly derives its default from render.py's real
-# CAPTION_SAFE_MARGIN_* values, not this constant.
-MARGIN_V = 250
+# CORRECTED (signature-style briefs, round 3): a comment used to sit here
+# claiming render.py's force_style='...MarginV=...' "completely overrides"
+# a Dialogue line's own per-line MarginV. That is backwards. In ASS/libass,
+# a non-zero per-event MarginV always wins over the style -- and force_style
+# only edits the *style*, so it can never touch a per-event override. This
+# file hardcoded a Dialogue-line MarginV of 250 on every render, which was
+# therefore the value actually used, silently ignoring both render.py's
+# CAPTION_SAFE_MARGIN_BOTTOM default and any caption_position_y override.
+# Measured effect: 250 gave a caption anchor at ~0.87 of the canvas, not the
+# intended ~0.6875 default or a configured caption_position_y.
+#
+# Fixed by computing the per-line/style MarginV from render.py's own
+# caption_anchor_y_px(render_settings) at write time (see main(), below) --
+# the same function emoji placement already trusts as "where captions
+# actually are". Style and Dialogue lines now agree with it by
+# construction, not by coincidence. See default_caption_margin_v() and
+# effective_caption_margin_v().
 
 # Only two caption colors.
 WHITE = "&H00FFFFFF"
@@ -662,6 +671,24 @@ def ass_time(seconds: float) -> str:
         f"{seconds_part:02d}."
         f"{centiseconds:02d}"
     )
+
+
+def effective_caption_margin_v(render_settings: dict) -> int:
+    """
+    The ASS MarginV (pixels from the *bottom* edge) to write on the Style
+    line and every Dialogue line of captions.ass, so this file's own output
+    agrees with render.py's caption_anchor_y_px() -- the single source of
+    truth for "where the caption anchor actually is" that emoji placement
+    also reads. caption_anchor_y_px() returns distance from the *top*
+    (matching \\pos()'s coordinate convention); ASS MarginV is measured from
+    the bottom, so this just flips it: margin_v = OUTPUT_HEIGHT - anchor_y.
+
+    Only meaningful when no full caption_position_x/y \\pos() override is
+    also in effect (see caption_position_override_tag() below) -- \\pos()
+    bypasses margin-based placement entirely once present, regardless of
+    this value.
+    """
+    return round(OUTPUT_HEIGHT - caption_anchor_y_px(render_settings))
 
 
 def caption_position_override_tag(render_settings: dict) -> str:
@@ -2259,6 +2286,14 @@ def main() -> int:
     # ASS HEADER
     # ========================================================
 
+    # See effective_caption_margin_v()'s docstring and the comment above
+    # MIN_WORDS/MAX_WORDS: this is the value that actually governs caption
+    # position on render (a non-zero per-event MarginV always beats the
+    # style, so it beats render.py's force_style too). Written into both
+    # the Style line and every Dialogue line so a direct (non-burn-step)
+    # preview of captions.ass matches the real render as well.
+    margin_v = effective_caption_margin_v(render_settings)
+
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {OUTPUT_WIDTH}
@@ -2267,7 +2302,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Shorts,Arial,{max(1, round(FONT_SIZE * caption_scale))},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,8,4,2,70,70,250,1
+Style: Shorts,Arial,{max(1, round(FONT_SIZE * caption_scale))},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,8,4,2,{CAPTION_SAFE_MARGIN_LEFT},{CAPTION_SAFE_MARGIN_RIGHT},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -2282,7 +2317,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         for start, end, text in events:
 
             f.write(
-                f"Dialogue: 0,{start},{end},Shorts,,0,0,{MARGIN_V},,{text}\n"
+                f"Dialogue: 0,{start},{end},Shorts,,0,0,{margin_v},,{text}\n"
             )
 
     with EMOJI_OUTPUT_PATH.open("w", encoding="utf-8") as f:

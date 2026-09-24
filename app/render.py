@@ -130,8 +130,17 @@ DEFAULT_SOURCE_VIDEO = (
 
 # Place default captions at the top of the bottom blurred source fill. Manual
 # caption placement still uses the separate drag bounds below.
-CAPTION_SAFE_MARGIN_LEFT = 110
-CAPTION_SAFE_MARGIN_RIGHT = 180
+#
+# Symmetric (round 3 of the signature-style briefs): 110/180 centred a
+# caption box at (110 + (1080-180))/2 = 505px = 0.4676 of the canvas --
+# measurably left of centre (screenshots of a live batch measured 0.465-
+# 0.472), not a rendering artifact. 150/150 centres it at exactly 0.5 while
+# keeping roughly the same usable width. If an asymmetric margin is ever
+# wanted again (e.g. clearing a platform's like/comment/share rail on one
+# side only), centre the *text* within the full canvas instead and keep the
+# margins as a wrap boundary only -- see test_caption_center_is_on_axis.
+CAPTION_SAFE_MARGIN_LEFT = 150
+CAPTION_SAFE_MARGIN_RIGHT = 150
 CAPTION_SAFE_MARGIN_BOTTOM = 600
 
 # Hard floor/ceiling for a *manually dragged* caption position (both the

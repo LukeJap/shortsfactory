@@ -4,13 +4,13 @@
 
   "fx_intensity": 200,
   "visual_fx_strength": 75,
-  "auto_cut_aggression": 75,
+  "auto_cut_aggression": 100,
   "sfx_mode": "auto",
 
   "standard_video_speed": 1.65,
   "standard_audio_pitch_semitones": 0.3,
 
-  "caption_position_y": 0.66,
+  "caption_position_y": 0.68,
 
   "persistent_title": {
     "x": 0.30,

@@ -1,4 +1,5 @@
-from make_captions import caption_position_override_tag
+from render import CAPTION_SAFE_MARGIN_BOTTOM, OUTPUT_HEIGHT, clamp_caption_drag_position
+from make_captions import caption_position_override_tag, effective_caption_margin_v
 
 
 def test_no_override_returns_empty_string():
@@ -22,7 +23,7 @@ def test_override_clamps_out_of_range_fractions_to_the_safe_drag_zone():
     tag = caption_position_override_tag(
         {"caption_position_x": 2.0, "caption_position_y": -1.0}
     )
-    assert tag == r"{\pos(900.0,140.0)}"
+    assert tag == r"{\pos(930.0,140.0)}"
 
 
 def test_override_clamps_values_inside_0_1_but_outside_the_safe_zone():
@@ -39,3 +40,17 @@ def test_override_ignores_garbage_values():
         {"caption_position_x": "nope", "caption_position_y": 0.5}
     )
     assert tag == ""
+
+
+def test_effective_caption_margin_v_matches_the_default_with_no_override():
+    # Signature-style briefs, round 3: this is the value that actually
+    # governs caption position (a Dialogue line's own MarginV always beats
+    # render.py's force_style) -- the old hardcoded 250 gave a real render
+    # an anchor at ~0.87 of the canvas regardless of any setting.
+    assert effective_caption_margin_v({}) == CAPTION_SAFE_MARGIN_BOTTOM
+
+
+def test_effective_caption_margin_v_reflects_a_configured_caption_position_y():
+    _x, expected_fraction_y = clamp_caption_drag_position(0.5, 0.68)
+    expected = round(OUTPUT_HEIGHT - expected_fraction_y * OUTPUT_HEIGHT)
+    assert effective_caption_margin_v({"caption_position_y": 0.68}) == expected

@@ -53,13 +53,13 @@ def coerce_caption_scale(value) -> float:
 
 
 # Matches today's *actual* default caption placement with no override.
-# burn_captions() (render.py, STEP 8) burns captions with
-# force_style='Alignment=2,MarginL=...,MarginR=...,MarginV=...', which
-# completely overrides whatever Style block make_captions.py wrote into
-# captions.ass -- so these constants (not make_captions.py's own MARGIN_V)
-# are the ones that actually determine where captions land by default.
-# Importing them directly from render.py means this can't drift out of
-# sync with the real render again.
+# Correction (signature-style briefs, round 3): a Dialogue line's own
+# per-event MarginV always wins over the style, so it wins over render.py's
+# force_style too -- make_captions.py now derives its Dialogue-line MarginV
+# from these same render.py constants (via caption_anchor_y_px() /
+# effective_caption_margin_v()) rather than the other way around. Importing
+# them directly from render.py here, rather than duplicating the numbers,
+# is what keeps the two in sync either way.
 DEFAULT_CAPTION_POSITION_X = (
     CAPTION_SAFE_MARGIN_LEFT
     + (OUTPUT_WIDTH - CAPTION_SAFE_MARGIN_RIGHT)
