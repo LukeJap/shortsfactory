@@ -61,6 +61,59 @@ def test_check_caption_text_writes_the_full_detail_to_the_incident_file(tmp_path
     assert "a xyzterm word appears here" in logged
 
 
+def test_check_generated_text_passes_through_when_clean():
+    guard.check_generated_text(
+        "a clean title", clip_label="clip.mp4", field="title", terms=["blocked"]
+    )  # must not raise
+
+
+def test_check_generated_text_raises_on_a_hit_without_leaking_the_term(tmp_path, monkeypatch):
+    monkeypatch.setattr(guard, "INCIDENT_LOG_PATH", tmp_path / "incident.txt")
+    with pytest.raises(guard.CaptionGuardViolation) as excinfo:
+        guard.check_generated_text(
+            "Xyzterm Shocking Reveal",
+            clip_label="clip.mp4 [0-10]",
+            field="persistent_title",
+            terms=["xyzterm"],
+        )
+    message = str(excinfo.value)
+    assert "clip.mp4 [0-10]" in message
+    assert "persistent_title" in message
+    assert "xyzterm" not in message
+    assert "Xyzterm Shocking Reveal" not in message
+
+
+def test_check_generated_text_writes_field_and_location_to_the_incident_file(tmp_path, monkeypatch):
+    incident_path = tmp_path / "incident.txt"
+    monkeypatch.setattr(guard, "INCIDENT_LOG_PATH", incident_path)
+    with pytest.raises(guard.CaptionGuardViolation):
+        guard.check_generated_text(
+            "Xyzterm Shocking Reveal",
+            clip_label="clip.mp4",
+            field="output_filename",
+            location="02_xyzterm-shocking-reveal.mp4",
+            terms=["xyzterm"],
+        )
+    logged = incident_path.read_text(encoding="utf-8")
+    assert "field='output_filename'" in logged
+    assert "02_xyzterm-shocking-reveal.mp4" in logged
+    assert "xyzterm" in logged
+    assert "Xyzterm Shocking Reveal" in logged
+
+
+def test_record_guarded_term_incident_never_raises():
+    # The reject-and-regenerate callers (analyze.py) must be able to record
+    # an incident and keep going -- this is the non-raising half of the
+    # guard that makes that possible.
+    guard.record_guarded_term_incident(
+        clip_label="clip.mp4",
+        field="title",
+        location="",
+        text="Xyzterm Shocking Reveal",
+        matched_term="xyzterm",
+    )  # must not raise
+
+
 def test_load_guarded_terms_reads_the_real_term_file():
     # Not asserting the term list's contents (that would print it into test
     # output/CI logs -- exactly what this guard exists to avoid) -- only

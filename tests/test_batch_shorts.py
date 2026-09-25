@@ -239,6 +239,60 @@ def test_render_one_clip_fails_loudly_when_output_missing_instead_of_mislabellin
     assert not (out_dir / "01_peanut-butter-and-jam-toast.mp4").exists()
 
 
+def test_a_blocked_title_fails_the_clip_before_it_reaches_the_filename(tmp_path, monkeypatch, capsys):
+    # Round 6, item 1 backstop (brief-signature-style-round6.md): analyze.py
+    # already guards a title before it's ever accepted, but this is the
+    # actual point the filename and persistent title are built from -- a
+    # candidate reaching render_one_clip some other way must still be
+    # caught here, before slugify() ever sees the text.
+    import caption_term_guard
+
+    monkeypatch.setattr(caption_term_guard, "load_guarded_terms", lambda: ["xyzterm"])
+    calls = []
+    monkeypatch.setattr(batch_shorts, "apply_profile", lambda profile, **kwargs: calls.append("profile"))
+    monkeypatch.setattr(batch_shorts, "run_render", lambda source, start, end, log_path: calls.append("render"))
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+
+    entry = batch_shorts.render_one_clip(
+        1, 1, _make_candidate(title="The Xyzterm Scandal"), Path("input/episode.mp4"), out_dir, {}, "h", set(),
+    )
+
+    assert entry["status"] == "failed"
+    assert entry["slug"] == ""
+    assert entry["title"] == ""  # the blocked text itself is never echoed into batch.json
+    assert not any(out_dir.iterdir())  # no filename was ever derived from it
+    assert calls == []  # never reached apply_profile/run_render
+    captured = capsys.readouterr()
+    assert "xyzterm" not in captured.out.lower()
+    assert "xyzterm" not in captured.err.lower()
+
+
+def test_a_clean_title_is_unaffected_by_the_term_guard(tmp_path, monkeypatch):
+    import caption_term_guard
+
+    monkeypatch.setattr(caption_term_guard, "load_guarded_terms", lambda: ["xyzterm"])
+    monkeypatch.setattr(batch_shorts, "apply_profile", lambda profile, **kwargs: None)
+    rendered_output = tmp_path / "short1_captioned.mp4"
+    monkeypatch.setattr(batch_shorts, "RENDERED_OUTPUT_PATH", rendered_output)
+
+    def fake_run_render(source, start, end, log_path):
+        rendered_output.write_bytes(b"ok")
+        return 0
+
+    monkeypatch.setattr(batch_shorts, "run_render", fake_run_render)
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+
+    entry = batch_shorts.render_one_clip(
+        1, 1, _make_candidate(), Path("input/episode.mp4"), out_dir, {}, "h", set(),
+    )
+
+    assert entry["status"] == "success"
+
+
 def test_clip_slugs_are_unique_within_a_batch(tmp_path, monkeypatch):
     monkeypatch.setattr(batch_shorts, "apply_profile", lambda profile, **kwargs: None)
     rendered_output = tmp_path / "short1_captioned.mp4"

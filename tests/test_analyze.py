@@ -1080,6 +1080,82 @@ def test_a_quoting_title_is_rejected_same_as_a_quoting_hook():
     ) == ("", "A free item comes with strings attached")
 
 
+# ---- Round 6, item 1: a guarded term blocks a title/hook before it's ever
+# grounded, quote-checked, or logged with its own text --------------------
+
+def test_a_blocked_term_in_a_title_is_rejected_and_recorded_without_leaking(monkeypatch, tmp_path):
+    import caption_term_guard
+
+    monkeypatch.setattr(analyze, "load_guarded_terms", lambda: ["xyzterm"])
+    monkeypatch.setattr(caption_term_guard, "INCIDENT_LOG_PATH", tmp_path / "incident.txt")
+    window = _window(0, 30, "A vendor hands a customer a sample of the xyzterm brand snack.")
+
+    title, hook = analyze._accepted_title_and_hook(
+        {"title": "The Xyzterm Sample Scandal", "hook": "A vendor hands out a strange sample"},
+        window,
+        "clip.mp4 [0-30]",
+    )
+
+    assert title == ""
+    logged = (tmp_path / "incident.txt").read_text(encoding="utf-8")
+    assert "xyzterm" in logged.lower()
+    assert "clip.mp4 [0-30]" in logged
+    assert "field='title'" in logged
+
+
+def test_a_blocked_term_in_a_hook_is_rejected_independently_of_the_title(monkeypatch, tmp_path):
+    import caption_term_guard
+
+    monkeypatch.setattr(analyze, "load_guarded_terms", lambda: ["xyzterm"])
+    monkeypatch.setattr(caption_term_guard, "INCIDENT_LOG_PATH", tmp_path / "incident.txt")
+    window = _window(0, 30, "A vendor hands a customer a sample of the xyzterm brand snack.")
+
+    title, hook = analyze._accepted_title_and_hook(
+        {"title": "A Strange Free Sample", "hook": "The xyzterm brand causes a scene"},
+        window,
+        "clip.mp4 [0-30]",
+    )
+
+    assert title == "A Strange Free Sample"
+    assert hook == ""
+    logged = (tmp_path / "incident.txt").read_text(encoding="utf-8")
+    assert "field='hook'" in logged
+
+
+def test_a_blocked_title_logs_only_the_guard_rejection_not_a_second_spurious_one(
+    monkeypatch, capsys
+):
+    # Advisor review, round 6: blanking model_title fell through to the
+    # word-count check below, which then logged a second, misleading
+    # "word count: '' (0 words...)" rejection for a title that was never
+    # actually word-count-rejected -- exactly the misleading-log failure
+    # class round 4 was written to fix.
+    monkeypatch.setattr(analyze, "load_guarded_terms", lambda: ["xyzterm"])
+    window = _window(0, 30, "A vendor hands a customer a sample of the xyzterm brand snack.")
+
+    analyze._accepted_title_and_hook(
+        {"title": "The Xyzterm Sample Scandal", "hook": "A vendor hands out a strange sample"},
+        window,
+        "clip.mp4 [0-30]",
+    )
+
+    out = capsys.readouterr().out
+    assert out.count("title rejected") == 1
+    assert "blocked term" in out
+    assert "word count" not in out
+
+
+def test_a_clean_title_and_hook_are_unaffected_by_the_guard(monkeypatch):
+    monkeypatch.setattr(analyze, "load_guarded_terms", lambda: ["xyzterm"])
+    window = _window(0, 30, "A vendor hands a customer a free sample of the snack.")
+
+    assert analyze._accepted_title_and_hook(
+        {"title": "A Free Sample Scandal", "hook": "A vendor hands out a strange sample"},
+        window,
+        "clip.mp4 [0-30]",
+    ) == ("A Free Sample Scandal", "A vendor hands out a strange sample")
+
+
 def test_snap_widened_window_re_triggers_the_quote_guard():
     """Task 17 defect 2, root cause: the guard runs once in
     title_selected_clips(), against the mechanical (pre-snap) window.

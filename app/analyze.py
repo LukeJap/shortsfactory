@@ -27,6 +27,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+from caption_term_guard import (
+    INCIDENT_LOG_PATH as GUARD_INCIDENT_LOG_PATH,
+    find_guarded_term,
+    load_guarded_terms,
+    record_guarded_term_incident,
+)
 from ollama_config import OLLAMA_HOST as DEFAULT_OLLAMA_HOST
 
 
@@ -1709,7 +1715,7 @@ def _titling_selections(
 
 
 def _accepted_title_and_hook(
-    selection: dict[str, Any], window: CandidateWindow
+    selection: dict[str, Any], window: CandidateWindow, clip_label: str = ""
 ) -> tuple[str, str]:
     """Round 4: the batch analyze.log showed *that* 2 of 3 titles were
     rejected as empty but never *why* they were empty -- turned out
@@ -1721,22 +1727,68 @@ def _accepted_title_and_hook(
     discarded it, not just the word-count/quote checks below, so the next
     investigation doesn't need another debug repro for this specific step."""
     model_title = " ".join(str(selection.get("title", "") or "").split())
-    title = grounded_ranker_text(model_title, window)
-    if model_title and not title:
-        log(f"  title rejected (not grounded in clip text): {model_title!r}")
-    elif not is_valid_title(title):
-        log(
-            f"  title rejected (word count): {title!r} "
-            f"({len(title.split())} words, need {TITLE_MIN_WORDS}-{TITLE_MAX_WORDS})"
+    model_hook = " ".join(str(selection.get("hook", "") or "").split())
+
+    # Round 6, item 1 (brief-signature-style-round6.md): checked before
+    # anything else, and before either string is logged anywhere -- a
+    # generated title becomes the persistent on-screen title and the output
+    # filename (see candidate_clips_from_ranked_windows() /
+    # tools/batch_shorts.py), a worse surface than a caption. Rejecting here
+    # feeds the same title-word-count rejection path below, which already
+    # drives a full retry through _titling_selections() -- a blocked term
+    # costs this one candidate, not the run.
+    guarded_terms = load_guarded_terms()
+    title_hit = find_guarded_term(model_title, guarded_terms) if model_title else None
+    if title_hit:
+        record_guarded_term_incident(
+            clip_label=clip_label,
+            field="title",
+            location="",
+            text=model_title,
+            matched_term=title_hit,
         )
-        title = ""
-    elif is_quote_of_clip(title, window):
-        log(f"  title rejected (quotes clip): {title!r}")
-        title = ""
-    hook = grounded_ranker_text(selection.get("hook", ""), window)
-    if is_quote_of_clip(hook, window):
-        log(f"  hook rejected (quotes clip): {hook!r}")
-        hook = ""
+        log(f"  title rejected (blocked term; see {GUARD_INCIDENT_LOG_PATH})")
+        model_title = ""
+    hook_hit = find_guarded_term(model_hook, guarded_terms) if model_hook else None
+    if hook_hit:
+        record_guarded_term_incident(
+            clip_label=clip_label,
+            field="hook",
+            location="",
+            text=model_hook,
+            matched_term=hook_hit,
+        )
+        log(f"  hook rejected (blocked term; see {GUARD_INCIDENT_LOG_PATH})")
+        model_hook = ""
+
+    # Round 6 advisor review: a term-guard rejection above must be the only
+    # rejection logged for that field -- falling through to the checks
+    # below would log a second, misleading rejection reason (e.g. "word
+    # count: '' (0 words...)") for a title that was never actually
+    # word-count-rejected. Round 4's whole lesson was that a rejection log
+    # has to say the real reason.
+    title = ""
+    if not title_hit:
+        title = grounded_ranker_text(model_title, window)
+        if model_title and not title:
+            log(f"  title rejected (not grounded in clip text): {model_title!r}")
+        elif not is_valid_title(title):
+            log(
+                f"  title rejected (word count): {title!r} "
+                f"({len(title.split())} words, need {TITLE_MIN_WORDS}-{TITLE_MAX_WORDS})"
+            )
+            title = ""
+        elif is_quote_of_clip(title, window):
+            log(f"  title rejected (quotes clip): {title!r}")
+            title = ""
+
+    hook = ""
+    if not hook_hit:
+        hook = grounded_ranker_text(model_hook, window)
+        if is_quote_of_clip(hook, window):
+            log(f"  hook rejected (quotes clip): {hook!r}")
+            hook = ""
+
     return title, hook
 
 
@@ -1762,9 +1814,14 @@ def title_selected_clips(
     if first is None:
         return ranked
 
+    def _clip_label(window: CandidateWindow) -> str:
+        return f"{format_timestamp(window.start)}-{format_timestamp(window.end)}"
+
     accepted: list[tuple[str, str]] = []
     for index, window in enumerate(windows, start=1):
-        accepted.append(_accepted_title_and_hook(first.get(f"W{index:03d}", {}), window))
+        accepted.append(
+            _accepted_title_and_hook(first.get(f"W{index:03d}", {}), window, _clip_label(window))
+        )
 
     rejected = [index for index, (title, hook) in enumerate(accepted) if not title or not hook]
     if rejected:
@@ -1774,7 +1831,9 @@ def title_selected_clips(
         )
         for position, index in enumerate(rejected, start=1):
             retried = _accepted_title_and_hook(
-                (second or {}).get(f"W{position:03d}", {}), windows[index]
+                (second or {}).get(f"W{position:03d}", {}),
+                windows[index],
+                _clip_label(windows[index]),
             )
             accepted[index] = (accepted[index][0] or retried[0], accepted[index][1] or retried[1])
 

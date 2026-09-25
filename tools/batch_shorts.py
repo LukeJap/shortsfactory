@@ -55,6 +55,7 @@ from persistent_title import (  # noqa: E402
     set_persistent_title_on_plan,
     set_persistent_title_transform_on_plan,
 )
+from caption_term_guard import CaptionGuardViolation, check_generated_text  # noqa: E402
 
 ANALYZE_SCRIPT = APP_DIR / "analyze.py"
 RENDER_SCRIPT = APP_DIR / "render.py"
@@ -469,6 +470,44 @@ def render_one_clip(
     start = str(candidate.get("start_timestamp") or "").strip()
     end = str(candidate.get("end_timestamp") or "").strip()
     duration = candidate.get("duration_seconds")
+
+    # Round 6, item 1 backstop (brief-signature-style-round6.md): this title
+    # is what the output filename (slugify() below) and the persistent
+    # on-screen title (apply_persistent_title() below) are both built from.
+    # analyze.py already rejects a blocked title before candidate["title"]
+    # is ever set, so this should never fire -- it's here for a candidate
+    # that reaches this function some other way (a stale candidates.json, a
+    # future caller). Checked before the title is logged or slugified, so a
+    # hit here can't leak the text into the console, batch.json, or the
+    # filename itself; unlike analyze.py's titling pass there is no retry
+    # available at this point, so this clip is skipped rather than reworked
+    # -- still "cost the candidate, not the run".
+    try:
+        check_generated_text(
+            title, clip_label=f"{source.name} [{start}-{end}]", field="persistent_title/filename"
+        )
+    except CaptionGuardViolation as exc:
+        log(f"[{index}/{total}]  FAILED: {exc}")
+        return {
+            "index": index,
+            "slug": "",
+            "title": "",
+            "hook": "",
+            "persistent_emoji": candidate.get("persistent_emoji"),
+            "score": candidate.get("score"),
+            "sub_scores": {},
+            "start_timestamp": start,
+            "end_timestamp": end,
+            "duration_seconds": duration,
+            "source_video": source.name,
+            "profile_hash": phash,
+            "video": None,
+            "metadata": None,
+            "log": None,
+            "render_seconds": None,
+            "status": "failed",
+            "error": str(exc),
+        }
 
     display_title = title or f"clip {index}"
     log(f"[{index}/{total}] rendering {start} -> {end} \"{display_title}\"")
