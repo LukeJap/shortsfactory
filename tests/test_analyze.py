@@ -781,6 +781,13 @@ def test_titling_pass_applies_grounded_titles_and_rejects_generic_ones(monkeypat
 
     def fake_titler(_host, _model, prompt, *, window_ids):
         calls.append((prompt, window_ids))
+        if len(window_ids) == 1:
+            # The retry: still generic, so window 2 stays unusable.
+            return {
+                "selections": [
+                    {"window_id": "W001", "title": "Interesting moment here", "hook": "Wait for it"}
+                ]
+            }
         return {
             "selections": [
                 {
@@ -789,7 +796,7 @@ def test_titling_pass_applies_grounded_titles_and_rejects_generic_ones(monkeypat
                     "hook": "You both signed it",
                 },
                 {"window_id": "W002", "title": "In this episode, a snack", "hook": "Wait for it"},
-            ][: len(window_ids)]
+            ]
         }
 
     monkeypatch.setattr(analyze, "call_ollama_clip_titler", fake_titler)
@@ -806,11 +813,14 @@ def test_titling_pass_applies_grounded_titles_and_rejects_generic_ones(monkeypat
     assert titled[1][2].hook == ""
     clips = analyze.candidate_clips_from_ranked_windows(titled, {})
     assert clips[0]["title"] == "Who rents the booth?"
-    # Task 17: window 2's title and hook were both rejected (ungrounded --
-    # neither shares a content word with the second window) and the retry
-    # failed too, so the title is the explicit placeholder, never a
+    assert clips[0]["title_source"] == "model"
+    # Task 17: window 2's title was generic and its hook ungrounded, and the
+    # retry failed too, so the title is the explicit placeholder, never a
     # transcript excerpt ("Free chewed food" -- the old, buggy fallback).
+    # Round 7: it is now the *generic* rejection that forces this, since an
+    # ungrounded-but-specific title is kept (see the tests below).
     assert clips[1]["title"] == analyze.UNTITLED_CLIP_TITLE
+    assert clips[1]["title_source"] == "placeholder"
 
 
 def test_failed_or_timed_out_titling_falls_back_to_a_placeholder_never_a_quote(monkeypatch):
@@ -1890,3 +1900,87 @@ def test_persistent_emoji_summary_log_is_ascii_safe_for_a_glyph_choice(monkeypat
     out = capsys.readouterr().out
     assert out.isascii()
     assert "1f610" in out
+
+
+# ---- Round 7, item 1: grounding is advisory for a title --------------------
+
+def test_stemmer_folds_possessives_and_plurals_the_old_rule_missed():
+    # Round 6 live repro: "Plankton's Peace Plan" vs a clip saying "Plankton".
+    # The round-4 trailing-"s" strip turned "plankton's" into "plankton'".
+    assert analyze._shares_content_word("Plankton's Peace Plan", "Plankton and Krabs make peace")
+    assert analyze._shares_content_word("Refunded again", "you want a refund")
+    assert analyze._shares_content_word("Stopped cold", "stop right there")
+    assert analyze._shares_content_word("Buried stories", "a story about treasure")
+
+
+def test_short_content_words_count_and_stopwords_do_not():
+    # Round 6 live repro: "Lost at Sea" against a clip saying "sea floor" was
+    # rejected by the 4-character floor.
+    assert analyze._shares_content_word("Lost at Sea", "money on the sea floor")
+    # Long function words are not content ("that", "with", "your").
+    assert not analyze._shares_content_word("That with your", "that is what you did with it")
+    assert analyze._content_words_stemmed("the and you") == set()
+
+
+def test_an_ungrounded_but_valid_model_title_is_kept_and_flagged(capsys):
+    window = _window(0, 30, "Rock-a-bye, money, on the sea floor! My money's gone!")
+
+    title, hook, note = analyze._evaluate_title_and_hook(
+        {"title": "Krusty Krab Ripoff", "hook": "A fortune vanishes underwater"}, window
+    )
+
+    assert title == "Krusty Krab Ripoff"
+    assert note == "ungrounded"
+    out = capsys.readouterr().out
+    assert "title kept" in out
+    # "rejected" is reserved for titles actually thrown away.
+    assert "title rejected" not in out
+
+
+def test_a_grounded_title_carries_no_note():
+    window = _window(0, 30, "Rock-a-bye, money, on the sea floor! My money's gone!")
+
+    assert analyze._evaluate_title_and_hook(
+        {"title": "Lost at Sea", "hook": "A fortune vanishes underwater"}, window
+    )[::2] == ("Lost at Sea", "")
+
+
+def test_grounding_relaxation_does_not_relax_the_other_title_rejections():
+    window = _window(0, 30, "Rock-a-bye, money, on the sea floor! My money's gone!")
+
+    generic = analyze._evaluate_title_and_hook({"title": "Interesting moment", "hook": ""}, window)
+    too_long = analyze._evaluate_title_and_hook(
+        {"title": "A very long rambling title here", "hook": ""}, window
+    )
+    quote = analyze._evaluate_title_and_hook({"title": "on the sea floor", "hook": ""}, window)
+    empty = analyze._evaluate_title_and_hook({"title": "", "hook": ""}, window)
+
+    assert [generic[0], too_long[0], quote[0], empty[0]] == ["", "", "", ""]
+
+
+def test_hook_grounding_is_unchanged_by_the_title_relaxation():
+    window = _window(0, 30, "Rock-a-bye, money, on the sea floor! My money's gone!")
+
+    assert analyze._accepted_title_and_hook(
+        {"title": "Lost at Sea", "hook": "Completely unrelated sentence about cheese"}, window
+    ) == ("Lost at Sea", "")
+
+
+def test_candidate_records_title_provenance_for_every_source():
+    window = _window(0, 30, "Rock-a-bye, money, on the sea floor! My money's gone!")
+
+    def clip_for(title, hook, note=""):
+        reason = _titled_reason(title=title, hook=hook)
+        reason.title_note = note
+        return analyze.candidate_clips_from_ranked_windows([(window, 80, reason)], {})[0]
+
+    model = clip_for("Krusty Krab Ripoff", "A fortune vanishes underwater", "ungrounded")
+    assert (model["title_source"], model["title_note"]) == ("model", "ungrounded")
+
+    trimmed = clip_for("", "A desperate search for a refund turns into a wild adventure")
+    assert trimmed["title_source"] == "hook-trim"
+
+    whole = clip_for("", "Money vanishes underwater")
+    assert whole["title_source"] == "hook"
+
+    assert clip_for("", "")["title_source"] == "placeholder"

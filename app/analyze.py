@@ -1222,20 +1222,74 @@ class RankedReason(str):
     # choice (see choose_persistent_emoji_for_clip()), or None when the
     # profile's persistent_emoji.mode isn't "auto" or nothing matched.
     persistent_emoji: dict[str, Any] | None = None
+    # Round 7, item 1: "" for a title that shares a content word with its
+    # clip, "ungrounded" for a model title kept despite sharing none. Carried
+    # through to the candidate so a batch can report title provenance.
+    title_note: str = ""
+
+
+# Round 7, item 1: what makes a word "content" is what it says, not how long
+# it is. The old floor (>= 4 characters) dropped "sea" and "BBQ"-class words
+# and kept "that"/"with"/"your" -- length was a proxy for the wrong thing.
+_STOPWORDS = frozenset(
+    """
+    a about above after again all also am an and any are as at be because been
+    before being below between both but by can cant could couldnt did didnt do
+    does doesnt doing dont down during each few for from further get got had
+    hadnt has hasnt have havent having he her here hers herself him himself his
+    how i id if ill im in into is isnt it its itself ive just let lets like me
+    more most my myself no nor not now of off oh ok okay on once only or other
+    our ours ourselves out over own same she should shouldnt so some such than
+    that thats the their theirs them themselves then there theres these they
+    theyre this those through to too under until up us very was wasnt we well
+    were werent what whats when where which while who whom why will with wont
+    would wouldnt yeah yes yet you youd youll your youre yours yourself
+    yourselves
+    """.split()
+)
+
+
+def _stem_word(word: str) -> str:
+    """Conservative suffix stripping -- deliberately not a dependency (no
+    stemmer library is installed) and deliberately not aggressive: the only
+    job is to let "donut"/"donuts" and "plankton"/"plankton's" compare equal.
+    Possessives go first: the round-4 trailing-"s" strip turned "plankton's"
+    into "plankton'" and never matched "plankton"."""
+    word = word.replace("’", "'")
+    if word.endswith("'s"):
+        word = word[:-2]
+    word = word.replace("'", "")
+    if len(word) > 4 and word.endswith("ies"):
+        word = word[:-3] + "y"
+    elif len(word) > 4 and word.endswith(("sses", "shes", "ches", "xes", "zes")):
+        word = word[:-2]
+    elif len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        word = word[:-1]
+    if len(word) > 5 and word.endswith("ing"):
+        word = word[:-3]
+    elif len(word) > 4 and word.endswith("ed"):
+        word = word[:-2]
+    elif len(word) > 5 and word.endswith("ly"):
+        word = word[:-2]
+    if len(word) > 3 and word.endswith("e"):
+        word = word[:-1]
+    if len(word) > 3 and word[-1] == word[-2] and word[-1] not in "lsz":
+        word = word[:-1]
+    return word
 
 
 def _content_words_stemmed(text: str) -> set[str]:
-    """Round 4: the titling debug log (SF_DEBUG_TITLING=1) showed the model
-    returning "BBQ Donut Scandal Uncovered" for a clip whose transcript says
-    "donuts" -- a perfectly grounded title, discarded by _shares_content_word
-    only because "donut" != "donuts" as bare strings. A title always
-    paraphrases rather than copies (is_quote_of_clip already forbids the
-    opposite failure), so plural/singular drift is the normal case, not the
-    exception. Strip a single trailing "s" before comparing; only on words
-    over 4 characters so this doesn't fold unrelated short words together
-    ("was" -> "wa")."""
-    words = re.findall(r"[a-z0-9']{4,}", text.lower())
-    return {word[:-1] if word.endswith("s") and len(word) > 4 else word for word in words}
+    """Stemmed non-stopword words of at least 3 characters. See _STOPWORDS
+    and _stem_word() for why this replaced the round-4 "4+ chars, strip a
+    trailing s" rule."""
+    words = re.findall(r"[a-z0-9'’]+", text.lower())
+    return {
+        stem
+        for stem in (
+            _stem_word(word) for word in words if word.replace("'", "") not in _STOPWORDS
+        )
+        if len(stem) >= 3
+    }
 
 
 def _shares_content_word(candidate: str, source_text: str) -> bool:
@@ -1714,10 +1768,13 @@ def _titling_selections(
     return by_id
 
 
-def _accepted_title_and_hook(
+def _evaluate_title_and_hook(
     selection: dict[str, Any], window: CandidateWindow, clip_label: str = ""
-) -> tuple[str, str]:
-    """Round 4: the batch analyze.log showed *that* 2 of 3 titles were
+) -> tuple[str, str, str]:
+    """Returns (title, hook, title_note); _accepted_title_and_hook() below is
+    the (title, hook) view most callers want.
+
+    Round 4: the batch analyze.log showed *that* 2 of 3 titles were
     rejected as empty but never *why* they were empty -- turned out
     grounded_ranker_text() (a separate, earlier filter) was silently
     discarding a perfectly good model title ("BBQ Donut Scandal Uncovered")
@@ -1767,20 +1824,31 @@ def _accepted_title_and_hook(
     # count: '' (0 words...)") for a title that was never actually
     # word-count-rejected. Round 4's whole lesson was that a rejection log
     # has to say the real reason.
+    # Round 7, item 1: grounding is advisory for a title, not a gate. Round
+    # 6 rejected "Krusty Krab Ripoff" and "Plankton's Peace Plan" for sharing
+    # no 4+ character word and shipped a truncated hook in their place -- a
+    # merely ungrounded model title is better output than that, so the clip
+    # keeps it and the decision is logged. The rejections that remain guard
+    # something real: a generic phrase, a bad word count, and (unchanged,
+    # and now the only anti-quoting test) is_quote_of_clip(), which is what
+    # task 17 wanted -- a title that reproduces the clip's own dialogue.
     title = ""
+    title_note = ""
     if not title_hit:
-        title = grounded_ranker_text(model_title, window)
-        if model_title and not title:
-            log(f"  title rejected (not grounded in clip text): {model_title!r}")
-        elif not is_valid_title(title):
+        if model_title and is_generic_hook(model_title):
+            log(f"  title rejected (generic): {model_title!r}")
+        elif not is_valid_title(model_title):
             log(
-                f"  title rejected (word count): {title!r} "
-                f"({len(title.split())} words, need {TITLE_MIN_WORDS}-{TITLE_MAX_WORDS})"
+                f"  title rejected (word count): {model_title!r} "
+                f"({len(model_title.split())} words, need {TITLE_MIN_WORDS}-{TITLE_MAX_WORDS})"
             )
-            title = ""
-        elif is_quote_of_clip(title, window):
-            log(f"  title rejected (quotes clip): {title!r}")
-            title = ""
+        elif is_quote_of_clip(model_title, window):
+            log(f"  title rejected (quotes clip): {model_title!r}")
+        else:
+            title = model_title
+            if not _shares_content_word(title, window.text):
+                title_note = "ungrounded"
+                log(f"  title kept (no shared content word with clip text): {title!r}")
 
     hook = ""
     if not hook_hit:
@@ -1789,6 +1857,13 @@ def _accepted_title_and_hook(
             log(f"  hook rejected (quotes clip): {hook!r}")
             hook = ""
 
+    return title, hook, title_note
+
+
+def _accepted_title_and_hook(
+    selection: dict[str, Any], window: CandidateWindow, clip_label: str = ""
+) -> tuple[str, str]:
+    title, hook, _note = _evaluate_title_and_hook(selection, window, clip_label)
     return title, hook
 
 
@@ -1817,40 +1892,49 @@ def title_selected_clips(
     def _clip_label(window: CandidateWindow) -> str:
         return f"{format_timestamp(window.start)}-{format_timestamp(window.end)}"
 
-    accepted: list[tuple[str, str]] = []
+    accepted: list[tuple[str, str, str]] = []
     for index, window in enumerate(windows, start=1):
         accepted.append(
-            _accepted_title_and_hook(first.get(f"W{index:03d}", {}), window, _clip_label(window))
+            _evaluate_title_and_hook(first.get(f"W{index:03d}", {}), window, _clip_label(window))
         )
 
-    rejected = [index for index, (title, hook) in enumerate(accepted) if not title or not hook]
+    rejected = [index for index, (title, hook, _n) in enumerate(accepted) if not title or not hook]
     if rejected:
         log(f"Titling retry for {len(rejected)} clip(s) with a rejected title or hook.")
         second = _titling_selections(
             host, model, [windows[index] for index in rejected], retry=True
         )
         for position, index in enumerate(rejected, start=1):
-            retried = _accepted_title_and_hook(
+            retried = _evaluate_title_and_hook(
                 (second or {}).get(f"W{position:03d}", {}),
                 windows[index],
                 _clip_label(windows[index]),
             )
-            accepted[index] = (accepted[index][0] or retried[0], accepted[index][1] or retried[1])
+            first_title, first_hook, first_note = accepted[index]
+            accepted[index] = (
+                first_title or retried[0],
+                first_hook or retried[1],
+                first_note if first_title else retried[2],
+            )
 
     titled: list[tuple[CandidateWindow, int, str]] = []
     model_titles = 0
-    for (window, score, reason), (title, hook) in zip(ranked, accepted):
+    grounded_titles = 0
+    for (window, score, reason), (title, hook, title_note) in zip(ranked, accepted):
         model_titles += 1 if title else 0
+        grounded_titles += 1 if title and not title_note else 0
         new_reason = RankedReason(str(reason))
         new_reason.title = title
         new_reason.hook = hook
+        new_reason.title_note = title_note
         new_reason.sub_scores = dict(
             reason.sub_scores if isinstance(reason, RankedReason) else {}
         )
         titled.append((window, score, new_reason))
     log(
         f"Titling pass completed in {time.monotonic() - started:.1f}s: "
-        f"{model_titles}/{len(ranked)} model titles kept."
+        f"{model_titles}/{len(ranked)} model titles kept "
+        f"({grounded_titles} grounded, {model_titles - grounded_titles} ungrounded)."
     )
     return titled
 
@@ -2191,6 +2275,7 @@ def add_persistent_emoji_to_selected_clips(
             matched += 1
         new_reason = RankedReason(str(reason))
         new_reason.title = reason.title if isinstance(reason, RankedReason) else ""
+        new_reason.title_note = reason.title_note if isinstance(reason, RankedReason) else ""
         new_reason.hook = hook
         new_reason.sub_scores = dict(
             reason.sub_scores if isinstance(reason, RankedReason) else {}
@@ -3126,6 +3211,20 @@ def candidate_clips_from_ranked_windows(
             else ""
         )
         title = ranker_title or hook_title or UNTITLED_CLIP_TITLE
+        # Round 7, item 1: where the shipped title came from, so a batch can
+        # report it instead of leaving it to be inferred from the log.
+        # "hook-trim" means the hook was shortened to fit the title word range.
+        if ranker_title:
+            title_source = "model"
+        elif hook_title:
+            title_source = (
+                "hook-trim" if hook_title != title_from_hook(ranker_hook) else "hook"
+            )
+        else:
+            title_source = "placeholder"
+        title_note = (
+            reason.title_note if ranker_title and isinstance(reason, RankedReason) else ""
+        )
 
         candidate = {
             "start_timestamp": format_timestamp(window.start),
@@ -3133,6 +3232,8 @@ def candidate_clips_from_ranked_windows(
             "duration_seconds": round_duration(window.duration_seconds),
             "hook": "",
             "title": title,
+            "title_source": title_source,
+            "title_note": title_note,
             "description": description,
             "score": score,
             # The title/hook pair replaces the "anchored by the line" template;
@@ -3468,6 +3569,9 @@ def normalize_candidate_clip(
     # this is the same failure mode in a different whitelist.
     if isinstance(raw_candidate.get("persistent_emoji"), dict):
         candidate["persistent_emoji"] = raw_candidate["persistent_emoji"]
+    # Round 7, item 1: title provenance. Same whitelist trap as above.
+    title_source = str(raw_candidate.get("title_source", "")).strip()
+    title_note = str(raw_candidate.get("title_note", "")).strip()
     if has_generic_editor_language(candidate["description"]):
         candidate["description"] = truncate_for_prompt(window.text, 180)
     if is_generic_hook(candidate["hook"]):
@@ -3485,6 +3589,12 @@ def normalize_candidate_clip(
             else ""
         )
         candidate["title"] = title_from_hook(hook_for_title) or UNTITLED_CLIP_TITLE
+        # The title was replaced here, so any incoming provenance is stale.
+        title_source = "hook" if hook_for_title else "placeholder"
+        title_note = ""
+    if title_source:
+        candidate["title_source"] = title_source
+        candidate["title_note"] = title_note
     if candidate["score"] is None:
         candidate["score"] = 0
     if has_generic_editor_language(candidate["reason"]):

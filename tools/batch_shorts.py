@@ -525,6 +525,15 @@ def render_one_clip(
         "slug": slug,
         "title": candidate.get("title", ""),
         "hook": candidate.get("hook", ""),
+        # Round 7, item 1: title provenance -- "model", "hook", "hook-trim"
+        # or "placeholder" (analyze.py), with title_note "ungrounded" when a
+        # model title was kept despite sharing no content word with its clip,
+        # and title_trimmed when the persistent on-screen title had to be
+        # cut to fit (apply_persistent_title()).
+        "title_source": candidate.get("title_source", ""),
+        "title_note": candidate.get("title_note", ""),
+        "title_trimmed": truncate_title_for_persistent_display(title)
+        != " ".join(title.split()),
         # Round 3, item 6: which per-clip persistent emoji was chosen (None
         # means this clip's shortlist was empty and the profile's own
         # configured default applied instead) -- recorded for the same
