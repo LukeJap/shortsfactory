@@ -2196,7 +2196,13 @@ def add_persistent_emoji_to_selected_clips(
             reason.sub_scores if isinstance(reason, RankedReason) else {}
         )
         new_reason.persistent_emoji = choice
-        chosen_summary.append(choice["asset_description"] or choice["emoji"])
+        # A raw glyph here crashes log() on a cp1252 pipe (the batch runner's
+        # stdout): the round-5 neutral rotation made glyphs the common case.
+        # Log the codepoint identity, which is also what the contact sheet
+        # and blocklist speak.
+        chosen_summary.append(
+            choice["asset_description"] or normalized_emoji_identity(choice["emoji"])
+        )
         with_emoji.append((window, score, new_reason))
 
     log(

@@ -1870,3 +1870,23 @@ def test_add_persistent_emoji_to_selected_clips_uses_neutral_rotation_on_no_matc
     result = analyze.add_persistent_emoji_to_selected_clips("h", "m", ranked)
     _window0, _score, reason = result[0]
     assert reason.persistent_emoji["emoji"] == "\U0001f610"
+
+
+def test_persistent_emoji_summary_log_is_ascii_safe_for_a_glyph_choice(monkeypatch, capsys):
+    # Round 6 live run: the round-5 neutral rotation returns raw glyphs, and
+    # logging one crashed analyze.py on the batch runner's cp1252 pipe.
+    import visual_emphasis
+
+    monkeypatch.setattr(
+        visual_emphasis,
+        "load_render_settings",
+        lambda: {"persistent_emoji": {"mode": "auto", "neutral_fallback": [{"emoji": "\U0001f610"}]}},
+    )
+    monkeypatch.setattr(analyze, "choose_persistent_emoji_for_clip", lambda *a, **k: None)
+    ranked = [(_window(0, 30, "hello there"), 80, _titled_reason(title="Some Title", hook="A hook"))]
+
+    analyze.add_persistent_emoji_to_selected_clips("host", "model", ranked)
+
+    out = capsys.readouterr().out
+    assert out.isascii()
+    assert "1f610" in out
