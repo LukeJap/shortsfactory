@@ -49,19 +49,23 @@ try:
     from .emoji_overlay import (
         coerce_emoji_fraction,
         coerce_emoji_scale,
+        DEFAULT_EMOJI_BLOCKLIST,
         emoji_filename,
         emoji_pixel_to_fraction,
         event_default_position_px,
         normalize_emoji,
+        normalized_emoji_identity,
     )
 except ImportError:
     from emoji_overlay import (
         coerce_emoji_fraction,
         coerce_emoji_scale,
+        DEFAULT_EMOJI_BLOCKLIST,
         emoji_filename,
         emoji_pixel_to_fraction,
         event_default_position_px,
         normalize_emoji,
+        normalized_emoji_identity,
     )
 
 try:
@@ -402,45 +406,16 @@ FALLBACK_EMOJI_ROTATION = (
     r"\U0001f633",  # flushed face
 )
 
-# Signature-style retirement list (docs/briefs/brief-signature-style-followups.md
-# item 2): twenty overused/generic Twemoji glyphs, off by default on every
-# render path (GUI and batch) -- a profile's "emoji_blocklist" only adds to
-# this, never replaces it. Enforced at candidate build time in find_emoji()/
-# find_local_reaction_asset(), not at render time, so a blocked word simply
-# produces no candidate and the selector moves on to the next word.
-DEFAULT_EMOJI_BLOCKLIST = (
-    "1f3c3",  # runner
-    "1f3e0",  # house
-    "1f4a1",  # light bulb
-    "1f4a5",  # collision
-    "1f4b0",  # money bag
-    "1f4fc",  # videocassette
-    "1f6aa",  # door
-    "1f6ab",  # prohibited
-    "1f6d1",  # stop sign
-    "1f9e0",  # brain
-    "1f60a",  # smiling face
-    "1f62e",  # face with open mouth
-    "1f440",  # eyes
-    "1f442",  # ear
-    "1f480",  # skull
-    "1f525",  # fire
-    "1f602",  # face with tears of joy
-    "1f914",  # thinking face
-    "23f0",   # alarm clock
-    "274c",   # cross mark
-)
-
-
-def normalized_emoji_identity(value: str) -> str:
-    """Normalize a plain emoji glyph or escaped-codepoint string (e.g. an
-    EMOJI_MAP value) to the bare codepoint-sequence form ("1f602",
-    "1f1fa-1f1f8") used for blocklist comparison -- the same normalization
-    emoji_filename() uses for its cache filename (strips variation
-    selectors, lowercases), minus the ".png" suffix.
-    """
-    filename = emoji_filename(normalize_emoji(str(value)))
-    return filename[:-4] if filename.lower().endswith(".png") else filename
+# DEFAULT_EMOJI_BLOCKLIST and normalized_emoji_identity() now live in
+# emoji_overlay.py (round 6, item 2: download_emoji() needs them to make a
+# deleted cached PNG stay deleted, and this module already imports from
+# emoji_overlay.py, not the other way around) -- imported above, re-exported
+# here under their original names so nothing else in this codebase or its
+# tests has to change. Enforced at candidate build time in find_emoji()/
+# find_local_reaction_asset() below, not at render time, so a blocked word
+# simply produces no candidate and the selector moves on to the next word;
+# see emoji_overlay.download_emoji() for the second enforcement point, at
+# fetch/cache time.
 
 
 def resolve_emoji_blocklist(render_settings: dict) -> frozenset[str]:
@@ -1506,6 +1481,23 @@ def choose_emoji_events(
                 ),
                 "scale": coerce_emoji_scale(
                     persistent_emoji.get("scale", 1.0)
+                ),
+                # Round 6, item 1 backstop's sibling bug (found by the
+                # advisor while reviewing this round, not in the brief):
+                # download_emoji() now refuses a blocked codepoint
+                # unconditionally, which would silently drop this event via
+                # prepare_emoji_events()'s "if not path: continue" the same
+                # way the round-3 comment below describes -- for exactly
+                # the one case round 5, item 2 deliberately exempted:
+                # persistent_emoji.mode "fixed" is a per-run instruction to
+                # honor a specific glyph even if it's retired (with the
+                # NOTE log a few lines above this dict's caller). "auto"
+                # mode's choice is already blocklist-safe by construction
+                # (choose_persistent_emoji_for_clip / neutral_persistent_
+                # emoji_fallback both filter it), so only a non-auto mode
+                # sets this.
+                "allow_blocked": (
+                    str(persistent_emoji.get("mode", "fixed")).strip().lower() != "auto"
                 ),
             }
             # Round 3, item 6: a per-clip choice can be a local reaction

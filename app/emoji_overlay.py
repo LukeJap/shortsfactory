@@ -289,8 +289,56 @@ def emoji_filename(emoji: str) -> str:
     return "-".join(codepoints) + ".png"
 
 
+# Signature-style retirement list (docs/briefs/brief-signature-style-followups.md
+# item 2): twenty overused/generic Twemoji glyphs, off by default on every
+# render path (GUI and batch) -- a profile's "emoji_blocklist" only adds to
+# this, never replaces it. Enforced at candidate build time in
+# make_captions.py's find_emoji()/find_local_reaction_asset(), and here at
+# download time (round 6, item 2) -- see download_emoji()'s own comment for
+# why the second point is needed. Lives in this module, not make_captions.py
+# where it originated, because download_emoji() needs it and make_captions.py
+# already imports from here, not the other way around; make_captions.py
+# re-exports it via its own import of this name so its own tests are
+# unaffected.
+DEFAULT_EMOJI_BLOCKLIST = (
+    "1f3c3",  # runner
+    "1f3e0",  # house
+    "1f4a1",  # light bulb
+    "1f4a5",  # collision
+    "1f4b0",  # money bag
+    "1f4fc",  # videocassette
+    "1f6aa",  # door
+    "1f6ab",  # prohibited
+    "1f6d1",  # stop sign
+    "1f9e0",  # brain
+    "1f60a",  # smiling face
+    "1f62e",  # face with open mouth
+    "1f440",  # eyes
+    "1f442",  # ear
+    "1f480",  # skull
+    "1f525",  # fire
+    "1f602",  # face with tears of joy
+    "1f914",  # thinking face
+    "23f0",   # alarm clock
+    "274c",   # cross mark
+)
+
+
+def normalized_emoji_identity(value: str) -> str:
+    """Normalize a plain emoji glyph or escaped-codepoint string (e.g. an
+    EMOJI_MAP value) to the bare codepoint-sequence form ("1f602",
+    "1f1fa-1f1f8") used for blocklist comparison -- the same normalization
+    emoji_filename() uses for its cache filename (strips variation
+    selectors, lowercases), minus the ".png" suffix.
+    """
+    filename = emoji_filename(normalize_emoji(str(value)))
+    return filename[:-4] if filename.lower().endswith(".png") else filename
+
+
 def download_emoji(
     emoji: str,
+    *,
+    allow_blocked: bool = False,
 ) -> Path | None:
 
     EMOJI_DIR.mkdir(
@@ -302,6 +350,33 @@ def download_emoji(
 
     filename = emoji_filename(emoji)
 
+    # Round 6, item 2 (brief-signature-style-round6.md): this is what makes
+    # deleting a cached PNG under assets/emoji/ permanent. Checked before
+    # the cache-hit branch below, not only before the network fetch below
+    # that -- a codepoint added to DEFAULT_EMOJI_BLOCKLIST after a PNG was
+    # already cached must stop being served too, not just a freshly
+    # re-requested one. Without this check, deleting the file is cosmetic:
+    # this function either fetches it right back from the Twemoji CDN, or
+    # (for a cached file nobody deleted) keeps serving it, on the very next
+    # render that asks for it. This has been explained three times now.
+    #
+    # allow_blocked exists for exactly one caller: a persistent_emoji.mode
+    # "fixed" event (see its "allow_blocked" key in make_captions.py's
+    # choose_emoji_events()) -- round 5, item 2's deliberate, user-visible
+    # exemption for an explicit per-run glyph choice, which this
+    # unconditional check would otherwise silently defeat via
+    # prepare_emoji_events()'s "if not path: continue". Every other caller
+    # leaves this False.
+    if not allow_blocked and normalized_emoji_identity(emoji) in DEFAULT_EMOJI_BLOCKLIST:
+
+        print(
+            console_safe_text(
+                f"Skipping blocked emoji (retired): {emoji}"
+            )
+        )
+
+        return None
+
     output = EMOJI_DIR / filename
 
     if (
@@ -311,7 +386,11 @@ def download_emoji(
 
         print(
             console_safe_text(
-                f"Using cached emoji: {emoji}"
+                # Round 6, item 3's contact-sheet tool (tools/emoji_contact_sheet.py)
+                # parses this exact "[filename]" suffix to find the on-disk
+                # asset for a used-emoji line without re-deriving it from the
+                # label, which can be a description rather than the codepoint.
+                f"Using cached emoji: {emoji} [{filename}]"
             )
         )
 
@@ -321,7 +400,7 @@ def download_emoji(
 
     print(
         console_safe_text(
-            f"Downloading emoji: {emoji}"
+            f"Downloading emoji: {emoji} [{filename}]"
         )
     )
 
@@ -502,14 +581,19 @@ def prepare_emoji_events(
 
             print(
                 console_safe_text(
+                    # See the matching comment on download_emoji()'s "Using
+                    # cached emoji" line -- same "[filename]" suffix, same
+                    # reason: emoji_label can be a human description, not
+                    # the on-disk name.
                     f"Using local emoji asset: "
-                    f"{emoji_label}"
+                    f"{emoji_label} [{path.name}]"
                 )
             )
 
         else:
             path = download_emoji(
-                emoji
+                emoji,
+                allow_blocked=bool(event.get("allow_blocked")),
             )
             emoji_label = emoji
 

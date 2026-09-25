@@ -261,7 +261,13 @@ def write_editor_emoji_plan(
             asset_path = download_emoji(
                 normalize_emoji(
                     event.get("emoji", "")
-                )
+                ),
+                # See download_emoji()'s own comment: the one caller allowed
+                # to bypass the retirement check is a persistent_emoji.mode
+                # "fixed" event, which carries this key from make_captions.
+                # py's choose_emoji_events() -- preserved here so the editor
+                # preview plan doesn't drop it silently either.
+                allow_blocked=bool(event.get("allow_blocked")),
             )
         if asset_path is None:
             continue

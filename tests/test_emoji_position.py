@@ -547,3 +547,30 @@ def test_choose_emoji_events_persistent_emoji_survives_being_blocklisted():
     persistent = [e for e in events if e.get("origin") == "persistent"]
     assert len(persistent) == 1
     assert persistent[0]["emoji"] == blocked_glyph
+    # Round 6, item 2's advisor review: this survives find_emoji()'s
+    # blocklist here, but emoji_overlay.download_emoji() now enforces the
+    # same retirement list unconditionally -- without this flag reaching
+    # that call, the event would still be built here and then silently
+    # dropped one stage later. mode defaults to "fixed" when omitted, same
+    # as add_persistent_emoji_to_selected_clips()'s own default.
+    assert persistent[0]["allow_blocked"] is True
+
+
+def test_choose_emoji_events_auto_mode_persistent_emoji_is_not_allow_blocked():
+    # An "auto"-mode choice is already blocklist-safe by construction
+    # (analyze.py's choose_persistent_emoji_for_clip /
+    # neutral_persistent_emoji_fallback both filter against it) -- it must
+    # not also carry the "fixed" override's bypass, or a future bug in that
+    # selection logic would go uncaught by download_emoji()'s own check.
+    words = [{"word": "hi", "start": 1.0, "end": 1.4}]
+
+    events = choose_emoji_events(
+        [],
+        words,
+        "PUNCHY",
+        persistent_emoji={"enabled": True, "emoji": r"\U0001f600", "mode": "auto"},
+    )
+
+    persistent = [e for e in events if e.get("origin") == "persistent"]
+    assert len(persistent) == 1
+    assert persistent[0]["allow_blocked"] is False
