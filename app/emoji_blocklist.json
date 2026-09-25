@@ -1,0 +1,25 @@
+{
+  "_comment": "Retired emoji identities (bare codepoint sequence like 1f602, or a local asset filename stem). Round 6, item 3 (docs/briefs/brief-signature-style-round6.md): append with tools/emoji_contact_sheet.py retire, not by hand. Read at import by app/emoji_overlay.py as DEFAULT_EMOJI_BLOCKLIST; a profile's emoji_blocklist only adds to this.",
+  "entries": [
+    "1f3c3",
+    "1f3e0",
+    "1f4a1",
+    "1f4a5",
+    "1f4b0",
+    "1f4fc",
+    "1f6aa",
+    "1f6ab",
+    "1f6d1",
+    "1f9e0",
+    "1f60a",
+    "1f62e",
+    "1f440",
+    "1f442",
+    "1f480",
+    "1f525",
+    "1f602",
+    "1f914",
+    "23f0",
+    "274c"
+  ]
+}

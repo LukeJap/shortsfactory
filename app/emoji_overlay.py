@@ -300,28 +300,24 @@ def emoji_filename(emoji: str) -> str:
 # already imports from here, not the other way around; make_captions.py
 # re-exports it via its own import of this name so its own tests are
 # unaffected.
-DEFAULT_EMOJI_BLOCKLIST = (
-    "1f3c3",  # runner
-    "1f3e0",  # house
-    "1f4a1",  # light bulb
-    "1f4a5",  # collision
-    "1f4b0",  # money bag
-    "1f4fc",  # videocassette
-    "1f6aa",  # door
-    "1f6ab",  # prohibited
-    "1f6d1",  # stop sign
-    "1f9e0",  # brain
-    "1f60a",  # smiling face
-    "1f62e",  # face with open mouth
-    "1f440",  # eyes
-    "1f442",  # ear
-    "1f480",  # skull
-    "1f525",  # fire
-    "1f602",  # face with tears of joy
-    "1f914",  # thinking face
-    "23f0",   # alarm clock
-    "274c",   # cross mark
-)
+EMOJI_BLOCKLIST_PATH = ROOT / "app" / "emoji_blocklist.json"
+
+
+def load_emoji_blocklist(path: Path = EMOJI_BLOCKLIST_PATH) -> tuple[str, ...]:
+    """Round 6, item 3: the list lives in emoji_blocklist.json (the
+    caption_guard_terms.json pattern) so tools/emoji_contact_sheet.py can
+    append to it without patching Python source. A missing or corrupt file
+    raises rather than returning an empty list -- silently un-retiring every
+    glyph would ship exactly what the list exists to stop."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Could not read emoji blocklist {path}: {exc}") from exc
+    entries = data.get("entries", []) if isinstance(data, dict) else []
+    return tuple(str(entry).strip().lower() for entry in entries if str(entry).strip())
+
+
+DEFAULT_EMOJI_BLOCKLIST = load_emoji_blocklist()
 
 
 def normalized_emoji_identity(value: str) -> str:
