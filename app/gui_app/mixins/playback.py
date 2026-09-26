@@ -136,6 +136,12 @@ class PlaybackMixin:
         path: Path,
     ):
 
+        if self.batch_is_running():
+            self.report_playback_message(
+                "Make Clips is running; wait for it to finish before loading a source."
+            )
+            return
+
         path = Path(path).resolve()
         if not path.exists():
             self.report_playback_message(

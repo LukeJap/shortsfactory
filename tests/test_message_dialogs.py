@@ -40,3 +40,25 @@ def test_no_static_qmessagebox_calls_remain_under_gui_app():
         if pattern.search(path.read_text(encoding="utf-8"))
     ]
     assert offenders == []
+
+
+def test_confirm_message_wraps_and_only_ok_confirms(monkeypatch):
+    from gui_app.helpers import confirm_message
+
+    _app()
+    captured = {}
+
+    def fake_exec(self):
+        label = self.findChild(QLabel, "qt_msgbox_label")
+        captured["wrap"] = label.wordWrap() if label is not None else None
+        captured["default"] = self.defaultButton().text() if self.defaultButton() else None
+        return captured["answer"]
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+
+    captured["answer"] = QMessageBox.StandardButton.Ok
+    assert confirm_message(None, "Title", "Long question text.") is True
+    assert captured["wrap"] is True
+    captured["answer"] = QMessageBox.StandardButton.Cancel
+    assert confirm_message(None, "Title", "Long question text.") is False
+    assert "Cancel" in captured["default"]  # the safe choice is the default

@@ -111,6 +111,11 @@ class EmojiPreviewMixin:
         selection has been finalized and preview data is available.
         """
 
+        # Round 7, item 5: a Make Clips batch owns the pipeline's fixed
+        # working files; nothing else may start while it runs.
+        if self.batch_is_running():
+            return
+
         if (
             not self.video_path
             or not self.source_transcript_segments

@@ -108,6 +108,7 @@ from recap_media.render import (
 )
 
 from .mixins.ai_clip_hunter import AIClipHunterMixin
+from .mixins.batch_clips import BatchClipsMixin
 from .mixins.caption_preview import CaptionPreviewMixin
 from .mixins.editor_assets import EditorAssetsMixin
 from .mixins.emoji_preview import EmojiPreviewMixin
@@ -126,6 +127,7 @@ class ShortsFactoryWindow(
     TranscriptMixin,
     SettingsMixin,
     AIClipHunterMixin,
+    BatchClipsMixin,
     MusicMixin,
     RenderPipelineMixin,
     PersistentTitleMixin,
@@ -171,6 +173,10 @@ class ShortsFactoryWindow(
         self.render_process.setProcessEnvironment(
             process_env
         )
+
+        # Shared with the Make Clips runner (BatchClipsMixin) so its QProcess
+        # gets the same UTF-8 / unbuffered environment as every other one.
+        self.subprocess_env = process_env
 
         self.render_process.readyReadStandardOutput.connect(
             self.read_render_output
@@ -1397,6 +1403,7 @@ class ShortsFactoryWindow(
         standard_short_mode_layout.setContentsMargins(0, 0, 0, 0)
         standard_short_mode_layout.setSpacing(12)
         standard_short_mode_layout.addWidget(self.find_clips_button)
+        standard_short_mode_layout.addWidget(self.build_batch_clips_controls())
         standard_short_mode_layout.addWidget(edit_style_frame)
         standard_short_mode_layout.addStretch()
 
@@ -3089,6 +3096,7 @@ class ShortsFactoryWindow(
         event,
     ):
 
+        self.shutdown_batch_clips()
         self.save_layout_settings()
         super().closeEvent(
             event

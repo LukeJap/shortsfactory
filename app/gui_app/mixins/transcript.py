@@ -95,6 +95,11 @@ class TranscriptMixin:
 
     def start_transcript_preload(self):
 
+        # Round 7, item 5: a Make Clips batch owns the pipeline's fixed
+        # working files; nothing else may start while it runs.
+        if self.batch_is_running():
+            return
+
         if not self.video_path:
             return
 

@@ -1611,6 +1611,11 @@ class EditorAssetsMixin:
 
     def generate_sfx(self):
 
+        # Round 7, item 5: a Make Clips batch owns the pipeline's fixed
+        # working files; nothing else may start while it runs.
+        if self.batch_is_running():
+            return
+
         if not self.video_path or self.end_ms <= self.start_ms:
             return
 
@@ -1822,6 +1827,11 @@ class EditorAssetsMixin:
 
 
     def generate_emoji(self):
+
+        # Round 7, item 5: a Make Clips batch owns the pipeline's fixed
+        # working files; nothing else may start while it runs.
+        if self.batch_is_running():
+            return
 
         if not self.video_path or self.end_ms <= self.start_ms:
             return

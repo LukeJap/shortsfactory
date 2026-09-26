@@ -28,6 +28,23 @@ def show_message(parent, icon, title, text, *, detail=None):
     return box.exec()
 
 
+def confirm_message(parent, title, text) -> bool:
+    """Ok/Cancel question in the same word-wrapped, app-styled box as
+    show_message(). True only when the user picks Ok."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle(title)
+    box.setText(text)
+    box.setStandardButtons(
+        QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel
+    )
+    box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+    label = box.findChild(QLabel, "qt_msgbox_label")
+    if label is not None:
+        label.setWordWrap(True)
+    return box.exec() == QMessageBox.StandardButton.Ok
+
+
 def format_time(milliseconds: int) -> str:
     seconds = max(0, milliseconds // 1000)
 

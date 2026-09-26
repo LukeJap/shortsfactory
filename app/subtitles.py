@@ -24,7 +24,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import whisper
+# whisper (torch) is imported inside transcribe(): the cache-lookup helpers in
+# this module are also used by the GUI (round 7, item 5), which must not pay
+# for loading a speech model just to find out whether a transcript is cached.
 
 try:
     from .pipeline_paths import (
@@ -962,6 +964,8 @@ def transcribe(
     quality: str,
     model_name: str,
 ) -> dict[str, Any]:
+
+    import whisper
 
     print(
         f"Loading Whisper model: {model_name} ({quality})",

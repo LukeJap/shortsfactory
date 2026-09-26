@@ -378,6 +378,11 @@ class SettingsMixin:
 
     def save_render_settings(self):
 
+        # Round 7, item 5: the batch writes output/render_settings.json for
+        # every clip; a GUI write mid-run would replace that clip's settings.
+        if self.batch_is_running():
+            return
+
         payload = {
             "fx_intensity": self.current_fx_intensity(),
             "visual_fx_strength": self.current_visual_fx_strength(),
