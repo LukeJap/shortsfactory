@@ -18,12 +18,16 @@ try:
         SUBTITLES_PATH,
         TRANSCRIPT_CORRECTIONS_PATH as CORRECTIONS_PATH,
     )
+    from .transcript_corrections_store import select_corrections_for_render
+    from .visual_emphasis import load_render_settings
 except ImportError:
     from pipeline_paths import (
         COMBINED_EDIT_PLAN_PATH as COMBINED_PLAN_PATH,
         SUBTITLES_PATH,
         TRANSCRIPT_CORRECTIONS_PATH as CORRECTIONS_PATH,
     )
+    from transcript_corrections_store import select_corrections_for_render
+    from visual_emphasis import load_render_settings
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -433,19 +437,25 @@ def main() -> int:
         flush=True,
     )
 
-    corrections = load_json(
+    # Round 7, item 4: never apply the global working copy blindly. The
+    # corrections are matched to THIS render's source video and selection
+    # (render_settings.json, written by both the GUI and the batch runner) and
+    # mapped from this render's selection start -- the file's own
+    # source_video/selection_start describe whatever the GUI last had loaded.
+    working_copy = load_json(
         CORRECTIONS_PATH
     )
-
-    raw_corrections = corrections.get(
-        "corrections",
-        [],
+    raw_corrections, render_selection_start, notes = select_corrections_for_render(
+        load_render_settings(),
+        working_copy,
     )
+    for note in notes:
+        print(
+            f"Transcript corrections: {note}.",
+            flush=True,
+        )
 
-    if not isinstance(
-        raw_corrections,
-        list,
-    ) or not raw_corrections:
+    if not raw_corrections:
 
         print(
             "No user transcript corrections to apply.",
@@ -474,10 +484,7 @@ def main() -> int:
         return 0
 
     selection_start = float(
-        corrections.get(
-            "selection_start",
-            0.0,
-        )
+        render_selection_start
         or 0.0
     )
 

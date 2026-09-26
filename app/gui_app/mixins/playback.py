@@ -249,7 +249,12 @@ class PlaybackMixin:
 
         self.source_transcript_segments = []
         self.manual_cut_segments = set()
-        self.transcript_corrections = {}
+        # Round 7, item 4: corrections belong to the episode, not the session.
+        # Blanking them here (and saving the empty dict over the global file)
+        # lost every correction the moment another episode was opened.
+        self.transcript_corrections = self.load_transcript_corrections_for_episode(
+            path
+        )
         self.save_manual_edit_plan()
         self.save_transcript_corrections()
 

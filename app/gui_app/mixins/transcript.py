@@ -18,6 +18,10 @@ from PySide6.QtWidgets import QInputDialog, QListWidgetItem
 
 from ..constants import ROOT
 from ..helpers import format_time
+from transcript_corrections_store import (
+    load_episode_corrections,
+    save_episode_corrections,
+)
 
 
 class TranscriptMixin:
@@ -1183,6 +1187,22 @@ class TranscriptMixin:
         self.refresh_transcript_timeline_overlays()
 
 
+    def load_transcript_corrections_for_episode(
+        self,
+        video_path,
+    ) -> dict[tuple[int, int], str]:
+        """This episode's saved corrections as the (start_ms, end_ms) -> text
+        mapping the transcript panel uses. Round 7, item 4: loading a source
+        used to blank the in-memory dict and rewrite the global file empty."""
+        return {
+            (
+                int(round(entry["start"] * 1000)),
+                int(round(entry["end"] * 1000)),
+            ): entry["corrected_text"]
+            for entry in load_episode_corrections(video_path)
+        }
+
+
     def save_transcript_corrections(self):
 
         output_path = (
@@ -1197,6 +1217,17 @@ class TranscriptMixin:
         )
 
         corrections = []
+
+        # Round 7, item 4: on a source load the segments are not loaded yet,
+        # so a segment lookup alone would blank every original_text. Fall back
+        # to what this episode's store already recorded.
+        previous_original_text = {
+            (
+                int(round(entry["start"] * 1000)),
+                int(round(entry["end"] * 1000)),
+            ): entry.get("original_text", "")
+            for entry in load_episode_corrections(self.video_path)
+        }
 
         for (
             start_ms,
@@ -1222,10 +1253,24 @@ class TranscriptMixin:
                             "",
                         )
                         if segment
-                        else ""
+                        else previous_original_text.get(
+                            (
+                                start_ms,
+                                end_ms,
+                            ),
+                            "",
+                        )
                     ),
                     "corrected_text": corrected_text,
                 }
+            )
+
+        # The per-episode file is the source of truth (it survives loading
+        # another episode); the global file below is the working copy.
+        if self.video_path:
+            save_episode_corrections(
+                self.video_path,
+                corrections,
             )
 
         payload = {
