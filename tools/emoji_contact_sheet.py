@@ -13,10 +13,10 @@ want" is answered by looking.
     # open the HTML, note the identities to drop, then:
     .\.venv\Scripts\python.exe tools\emoji_contact_sheet.py retire 1f632 29067-talktowall
 
-`retire` appends to app/emoji_blocklist.json. It refuses an identity that is in
-make_captions.FALLBACK_EMOJI_ROTATION: that rotation is indexed with
-`% len(...)` and its disjointness from the blocklist is a tested invariant, so
-retiring one of its members needs a replacement member first, not a bare append.
+`retire` appends to app/emoji_blocklist.json. Nothing is unretirable: the
+fallback emoji pool is built at runtime (make_captions.fallback_reaction_pool)
+as available reaction assets minus this list, so there is no fixed rotation for
+a retirement to break. An empty pool disables the fallback for a clip.
 
 Logs written before round 6 have no "[filename]" suffix on the emoji lines; the
 identity is recovered from the label instead (see resolve_usage_entry).
@@ -44,7 +44,6 @@ from emoji_overlay import (  # noqa: E402
     load_emoji_blocklist,
     normalized_emoji_identity,
 )
-from make_captions import FALLBACK_EMOJI_ROTATION  # noqa: E402
 
 USED_LINE_RE = re.compile(
     r"^(?P<kind>Using cached emoji|Downloading emoji|Using local emoji asset): "
@@ -110,10 +109,6 @@ def collect_usage(batch_dir: Path, emoji_dir: Path = EMOJI_DIR) -> tuple[dict[st
     return usage, unresolved
 
 
-def rotation_identities() -> set[str]:
-    return {normalized_emoji_identity(glyph) for glyph in FALLBACK_EMOJI_ROTATION}
-
-
 def _thumbnail_src(path: Path) -> str | None:
     if not path.is_file():
         return None
@@ -129,7 +124,6 @@ def render_sheet_html(
     emoji_dir: Path = EMOJI_DIR,
 ) -> str:
     retired = set(blocklist)
-    in_rotation = rotation_identities()
     cards = []
     ordered = sorted(usage.items(), key=lambda item: (-item[1]["count"], item[0]))
     for filename, info in ordered:
@@ -137,8 +131,6 @@ def render_sheet_html(
         badges = []
         if identity in retired:
             badges.append('<span class="badge retired">already retired</span>')
-        if identity in in_rotation:
-            badges.append('<span class="badge rotation">fallback rotation</span>')
         src = _thumbnail_src(emoji_dir / filename)
         img = f'<img src="{src}" alt="">' if src else '<div class="missing">file missing</div>'
         cards.append(
@@ -155,7 +147,7 @@ def render_sheet_html(
         ".card img{width:110px;height:110px;object-fit:contain}"
         ".id{font-family:monospace;margin-top:6px;word-break:break-all}.n{color:#999}"
         ".badge{display:block;font-size:11px;margin-top:4px;border-radius:4px;padding:1px 4px}"
-        ".retired{background:#5a2a2a}.rotation{background:#5a4a1a}"
+        ".retired{background:#5a2a2a}"
         ".missing{height:110px;line-height:110px;color:#777}</style>"
         f"<h2>Emoji actually used &mdash; {html.escape(batch_name)}</h2>"
         f"<p>{len(usage)} distinct asset(s). Retire with: "
@@ -166,19 +158,16 @@ def render_sheet_html(
 
 def retire_identities(
     identities: list[str], blocklist_path: Path = EMOJI_BLOCKLIST_PATH
-) -> tuple[list[str], list[str], list[str]]:
+) -> tuple[list[str], list[str]]:
     """Append identities to the blocklist file. Returns (added, already
-    present, refused). Refused = a FALLBACK_EMOJI_ROTATION member."""
+    present)."""
     current = list(load_emoji_blocklist(blocklist_path))
-    protected = rotation_identities()
-    added, already, refused = [], [], []
+    added, already = [], []
     for raw in identities:
         identity = re.sub(r"\.(png|gif)$", "", raw.strip().lower())
         if not identity:
             continue
-        if identity in protected:
-            refused.append(identity)
-        elif identity in current:
+        if identity in current:
             already.append(identity)
         else:
             current.append(identity)
@@ -187,7 +176,7 @@ def retire_identities(
         data = json.loads(blocklist_path.read_text(encoding="utf-8"))
         data["entries"] = current
         blocklist_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    return added, already, refused
+    return added, already
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -219,19 +208,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(usage)} distinct emoji asset(s), {unresolved} unresolved -> {out}")
         return 0
 
-    added, already, refused = retire_identities(args.identities)
+    added, already = retire_identities(args.identities)
     for identity in added:
         print(f"retired: {identity}")
         if args.delete_files and re.fullmatch(r"[0-9a-f]+(?:-[0-9a-f]+)*", identity):
             (EMOJI_DIR / f"{identity}.png").unlink(missing_ok=True)
     for identity in already:
         print(f"already retired: {identity}")
-    for identity in refused:
-        print(
-            f"REFUSED: {identity} is in FALLBACK_EMOJI_ROTATION (make_captions.py). Replace "
-            "that member first, then retire it -- the rotation must stay disjoint from the list."
-        )
-    return 1 if refused else 0
+    return 0
 
 
 if __name__ == "__main__":

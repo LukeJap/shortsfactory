@@ -388,6 +388,7 @@ def main() -> int:
             render_settings.get("emoji_duration_seconds") or None,
             persistent_emoji,
             render_settings.get("emoji_reuse_spacing_seconds") or None,
+            blocklist,
         )
 
     if args.editor_plan:

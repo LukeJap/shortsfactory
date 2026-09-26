@@ -26,12 +26,7 @@
     "emoji": "😐",
     "position_x": 0.769,
     "position_y": 0.217,
-    "scale": 1.0,
-    "neutral_fallback": [
-      {"emoji": "😐", "asset_path": "", "asset_description": ""},
-      {"emoji": "🤨", "asset_path": "", "asset_description": ""},
-      {"emoji": "😬", "asset_path": "", "asset_description": ""}
-    ]
+    "scale": 1.0
   },
 
   "emoji_enabled": true,

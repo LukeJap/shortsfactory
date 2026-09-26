@@ -14,10 +14,11 @@ from emoji_overlay import (
     emoji_pixel_to_fraction,
     event_default_position_px,
 )
+from pathlib import Path
+
 import make_captions
 from make_captions import (
     DEFAULT_EMOJI_BLOCKLIST,
-    FALLBACK_EMOJI_ROTATION,
     apply_emoji_position_overrides,
     choose_emoji_events,
     find_emoji,
@@ -388,14 +389,96 @@ def test_apply_emoji_position_overrides_does_not_double_match_one_previous_event
 # Signature style follow-ups (docs/briefs/brief-signature-style-followups.md)
 # ---------------------------------------------------------------------
 
-def test_fallback_emoji_rotation_avoids_default_blocklist():
-    # The original rotation (eyes/fire/open-mouth/tears) was entirely
-    # replaced because all four of its glyphs turned out to be on the
-    # default retirement list -- filtering the old rotation at call time
-    # would have silently emptied it. This is the guard against
-    # reintroducing that collision.
-    rotation_identities = {normalized_emoji_identity(e) for e in FALLBACK_EMOJI_ROTATION}
-    assert rotation_identities.isdisjoint(DEFAULT_EMOJI_BLOCKLIST)
+# ---- Round 7, item 2: the fallback pool is built at runtime ---------------
+
+def _fake_assets(monkeypatch, tmp_path, names):
+    """Point make_captions at a temp reaction-asset dir holding `names`."""
+    import make_captions
+
+    valid_png = make_captions.PNG_SIGNATURE + b"\x00" * 20 + make_captions.PNG_IEND_TRAILER
+    for name in names:
+        (tmp_path / f"{name}.png").write_bytes(valid_png)
+    monkeypatch.setattr(make_captions, "EMOJI_DIR", tmp_path)
+    monkeypatch.setattr(make_captions, "ROOT", tmp_path.parent)
+    monkeypatch.setattr(make_captions, "LOCAL_ASSET_CACHE", None)
+
+
+def test_fallback_pool_is_reaction_assets_minus_blocklist(monkeypatch, tmp_path):
+    from make_captions import fallback_reaction_pool
+
+    _fake_assets(monkeypatch, tmp_path, ["11-pepe-dumb", "22-cat-think", "33-big-shock", "1f632"])
+
+    stems = lambda pool: [Path(e["asset_path"]).stem for e in pool]  # noqa: E731
+    # Codepoint-named Twemoji files are not reaction assets and never join it.
+    assert stems(fallback_reaction_pool(frozenset())) == [
+        "11-pepe-dumb", "22-cat-think", "33-big-shock",
+    ]
+    # Nothing is unretirable: any pool member can be blocklisted.
+    assert stems(fallback_reaction_pool(frozenset({"22-cat-think"}))) == [
+        "11-pepe-dumb", "33-big-shock",
+    ]
+
+
+def test_empty_fallback_pool_yields_none_instead_of_dividing_by_zero(monkeypatch, tmp_path):
+    from make_captions import fallback_reaction_pool, pick_fallback_reaction
+
+    _fake_assets(monkeypatch, tmp_path, ["11-pepe-dumb"])
+    pool = fallback_reaction_pool(frozenset({"11-pepe-dumb"}))
+
+    assert pool == []
+    assert pick_fallback_reaction(pool, 0) is None
+    assert pick_fallback_reaction(pool, 7) is None
+
+
+def test_fallback_pick_is_deterministic_spread_and_avoids_used_assets():
+    from make_captions import pick_fallback_reaction
+
+    pool = [{"asset_path": f"assets/emoji/{i}-a.png"} for i in range(10)]
+
+    picks = [pick_fallback_reaction(pool, key)["asset_path"] for key in range(10)]
+    assert picks == [pick_fallback_reaction(pool, key)["asset_path"] for key in range(10)]
+    assert len(set(picks)) == 10  # every entry visited before any repeats
+    # Consecutive keys do not land on adjacent (thematically clustered) files.
+    indexes = [int(p.split("/")[-1].split("-")[0]) for p in picks]
+    assert all(abs(a - b) > 1 for a, b in zip(indexes, indexes[1:]))
+    # An asset already on screen is skipped while the pool has others.
+    assert pick_fallback_reaction(pool, 0, {picks[0]})["asset_path"] != picks[0]
+
+
+def test_filler_events_use_reaction_assets_and_skip_when_pool_is_empty(monkeypatch, tmp_path, capsys):
+    words = [{"word": w, "start": float(i), "end": i + 0.4} for i, w in enumerate("a b c d e f g h i j k l m n o p q r s t u v w x y z aa bb cc dd".split())]
+
+    _fake_assets(monkeypatch, tmp_path, ["11-pepe-dumb", "22-cat-think", "33-big-shock"])
+    events = choose_emoji_events([], words, "PUNCHY", min_events=3, blocklist=frozenset())
+    filler = [e for e in events if e.get("matched_word") == "fallback_reaction"]
+    assert len(filler) == 3
+    assert all(e["asset_type"] == "local" and e["asset_path"].endswith(".png") for e in filler)
+    assert len({e["asset_path"] for e in filler}) == 3
+
+    events = choose_emoji_events(
+        [], words, "PUNCHY", min_events=3,
+        blocklist=frozenset({"11-pepe-dumb", "22-cat-think", "33-big-shock"}),
+    )
+    assert [e for e in events if e.get("matched_word") == "fallback_reaction"] == []
+    assert "no reaction assets available" in capsys.readouterr().out
+
+
+def test_different_clips_do_not_all_start_on_the_same_filler_asset(monkeypatch, tmp_path):
+    # Round 6 batch: 1f632 was the first filler of every clip (3 uses across
+    # 3 clips) because each clip's rotation restarted at index 0.
+    _fake_assets(monkeypatch, tmp_path, [f"{i}-asset" for i in range(20)])
+
+    def first_filler(text):
+        words = [{"word": w, "start": float(i), "end": i + 0.4} for i, w in enumerate(text.split())]
+        events = choose_emoji_events([], words, "PUNCHY", min_events=1, blocklist=frozenset())
+        return [e for e in events if e.get("matched_word") == "fallback_reaction"][0]["asset_path"]
+
+    firsts = {
+        first_filler("hey honey partner would you like a free sample"),
+        first_filler("you want a refund talk to that guy"),
+        first_filler("fuse oh no i am so sorry your toast sandwich is ruined"),
+    }
+    assert len(firsts) > 1
 
 
 def test_normalized_emoji_identity_strips_variation_selector_and_lowercases():
@@ -574,3 +657,31 @@ def test_choose_emoji_events_auto_mode_persistent_emoji_is_not_allow_blocked():
     persistent = [e for e in events if e.get("origin") == "persistent"]
     assert len(persistent) == 1
     assert persistent[0]["allow_blocked"] is False
+
+
+def test_malformed_png_reaction_assets_are_excluded_from_every_pool(monkeypatch, tmp_path, capsys):
+    # Round 7, item 2 live finding: 13 real assets carry junk bytes after IEND.
+    # `-loop 1` makes ffmpeg re-read them forever, hanging the render, and the
+    # dynamic fallback pool made them reachable on the common path.
+    from make_captions import (
+        PNG_IEND_TRAILER,
+        PNG_SIGNATURE,
+        fallback_reaction_pool,
+        is_well_formed_reaction_asset,
+    )
+
+    good = PNG_SIGNATURE + b"\x00" * 20 + PNG_IEND_TRAILER
+    _fake_assets(monkeypatch, tmp_path, [])
+    (tmp_path / "11-good-one.png").write_bytes(good)
+    (tmp_path / "22-junk-tail.png").write_bytes(good + b".png")
+    (tmp_path / "33-not-a-png.png").write_bytes(b"GIF89a" + b"\x00" * 30)
+    (tmp_path / "44-empty.png").write_bytes(b"")
+
+    assert is_well_formed_reaction_asset(tmp_path / "11-good-one.png")
+    assert not is_well_formed_reaction_asset(tmp_path / "22-junk-tail.png")
+    assert not is_well_formed_reaction_asset(tmp_path / "33-not-a-png.png")
+    assert not is_well_formed_reaction_asset(tmp_path / "44-empty.png")
+
+    pool = fallback_reaction_pool(frozenset())
+    assert [Path(e["asset_path"]).stem for e in pool] == ["11-good-one"]
+    assert "skipping malformed reaction asset 22-junk-tail.png" in capsys.readouterr().out

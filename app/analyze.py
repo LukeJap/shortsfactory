@@ -2145,68 +2145,34 @@ def choose_persistent_emoji_for_clip(
     }
 
 
-# Round 5, item 2: with a fixed single per-show persistent emoji (round 1),
-# always the same glyph on every render was the deliberate point, so
-# exempting it from the retirement list made sense. Now that mode "auto"
-# picks per clip, an empty shortlist (nothing in this clip's transcript
-# matched anything) was falling through to that same exempt default on
-# every such clip -- which is exactly the crying cat (1f63f) Luke wants
-# gone, appearing whenever there's no real match rather than only when a
-# show deliberately wants one glyph throughout. A small rotation here
-# means "no match" degrades to variety, not to one guaranteed face.
-DEFAULT_PERSISTENT_EMOJI_NEUTRAL_FALLBACK: tuple[dict[str, str], ...] = (
-    {"emoji": "\U0001f610", "asset_path": "", "asset_description": ""},  # neutral face
-    {"emoji": "\U0001f928", "asset_path": "", "asset_description": ""},  # raised eyebrow
-    {"emoji": "\U0001f62c", "asset_path": "", "asset_description": ""},  # grimacing face
-)
+# Round 5, item 2 gave a no-match clip a small hard-coded glyph rotation so
+# it degraded to variety rather than to one guaranteed face. Round 7, item 2
+# replaced that list: a no-match clip is the common path (3 of 3 clips in
+# the round 6 batch), so it has to look like the rest of the video -- a local
+# reaction asset -- and an implementation detail (a fixed list) must never
+# veto an editorial decision (retiring a glyph). The pool is whatever
+# reaction assets exist minus the blocklist; Luke curates it by deleting files.
+PERSISTENT_EMOJI_DISABLED_REASON = "no reaction assets available for the neutral fallback"
 
 
 def neutral_persistent_emoji_fallback(
-    persistent_emoji_settings: dict[str, Any] | None,
     blocklist: frozenset[str],
     index: int,
-) -> dict[str, Any]:
-    """One entry from a small, profile-configurable, blocklist-filtered
-    rotation (persistent_emoji.neutral_fallback, same shape as a shortlist
-    entry) -- used only when choose_persistent_emoji_for_clip() found
-    nothing to pick from. Filtering here too, not just at shortlist-build
-    time, means a retired glyph left in an old profile's neutral_fallback
-    list can't survive either. index (the clip's position in this batch)
-    rotates the pick so a run of no-match clips doesn't repeat one face."""
-    from make_captions import normalized_emoji_identity
+) -> dict[str, Any] | None:
+    """One entry from the runtime pool (available reaction assets minus the
+    blocklist), keyed by the clip's position in this batch so a run of
+    no-match clips doesn't repeat one image. Returns None when the pool is
+    empty -- the caller disables the persistent emoji for that clip. Never a
+    fixed glyph, never `% len(pool)` on an empty pool."""
+    from make_captions import fallback_reaction_pool, pick_fallback_reaction
 
-    configured = (
-        persistent_emoji_settings.get("neutral_fallback")
-        if isinstance(persistent_emoji_settings, dict)
-        else None
-    )
-    candidates = (
-        configured
-        if isinstance(configured, list) and configured
-        else DEFAULT_PERSISTENT_EMOJI_NEUTRAL_FALLBACK
-    )
-    safe = [
-        entry
-        for entry in candidates
-        if isinstance(entry, dict)
-        and entry.get("emoji")
-        and normalized_emoji_identity(entry["emoji"]) not in blocklist
-    ]
-    if not safe:
-        # The configured set was entirely blocked or missing -- degrade to
-        # the built-in set rather than crash; if even that collides with a
-        # future blocklist addition, the first entry still renders
-        # something rather than leaving the clip with no persistent emoji.
-        safe = [
-            entry
-            for entry in DEFAULT_PERSISTENT_EMOJI_NEUTRAL_FALLBACK
-            if normalized_emoji_identity(entry["emoji"]) not in blocklist
-        ] or [DEFAULT_PERSISTENT_EMOJI_NEUTRAL_FALLBACK[0]]
-    chosen = safe[index % len(safe)]
+    entry = pick_fallback_reaction(fallback_reaction_pool(blocklist), index)
+    if entry is None:
+        return None
     return {
-        "emoji": chosen.get("emoji", ""),
-        "asset_path": chosen.get("asset_path", ""),
-        "asset_description": chosen.get("asset_description", ""),
+        "emoji": entry["emoji"],
+        "asset_path": entry["asset_path"],
+        "asset_description": entry["asset_description"],
     }
 
 
@@ -2267,10 +2233,17 @@ def add_persistent_emoji_to_selected_clips(
             host, model, hook or first_spoken_line(window.text), window.text, blocklist
         )
         if choice is None:
-            choice = neutral_persistent_emoji_fallback(
-                persistent_emoji_settings, blocklist, clip_index
-            )
+            choice = neutral_persistent_emoji_fallback(blocklist, clip_index)
             fallback_used += 1
+            if choice is None:
+                # Round 7, item 2: nothing to draw from -- turn the
+                # persistent emoji off for this clip and say so, rather
+                # than fall back to a fixed glyph.
+                log(
+                    f"  clip {clip_index + 1}: {PERSISTENT_EMOJI_DISABLED_REASON}; "
+                    "persistent emoji disabled for this clip."
+                )
+                choice = {"disabled": True, "reason": PERSISTENT_EMOJI_DISABLED_REASON}
         else:
             matched += 1
         new_reason = RankedReason(str(reason))
@@ -2286,14 +2259,16 @@ def add_persistent_emoji_to_selected_clips(
         # Log the codepoint identity, which is also what the contact sheet
         # and blocklist speak.
         chosen_summary.append(
-            choice["asset_description"] or normalized_emoji_identity(choice["emoji"])
+            "disabled"
+            if choice.get("disabled")
+            else choice["asset_description"] or normalized_emoji_identity(choice["emoji"])
         )
         with_emoji.append((window, score, new_reason))
 
     log(
         f"Persistent emoji pass completed in {time.monotonic() - started:.1f}s: "
         f"{matched}/{len(ranked)} clip(s) matched something in their own transcript, "
-        f"{fallback_used} used the neutral rotation "
+        f"{fallback_used} used the reaction-asset fallback "
         f"({', '.join(chosen_summary) or 'none'})."
     )
     return with_emoji

@@ -227,13 +227,22 @@ def render_settings_payload(
         and str(profile_persistent_emoji.get("mode", "fixed")).strip().lower() == "auto"
     ):
         merged_persistent_emoji = dict(profile_persistent_emoji)
-        merged_persistent_emoji["emoji"] = persistent_emoji_choice.get(
-            "emoji", merged_persistent_emoji.get("emoji", "")
-        )
-        merged_persistent_emoji["asset_path"] = persistent_emoji_choice.get("asset_path", "")
-        merged_persistent_emoji["asset_description"] = persistent_emoji_choice.get(
-            "asset_description", ""
-        )
+        if persistent_emoji_choice.get("disabled"):
+            # Round 7, item 2: analyze.py found nothing to draw from (empty
+            # reaction-asset pool). Switch the persistent emoji off for this
+            # clip -- do not let the profile's own configured glyph fill in.
+            merged_persistent_emoji["enabled"] = False
+            merged_persistent_emoji["emoji"] = ""
+            merged_persistent_emoji["asset_path"] = ""
+            merged_persistent_emoji["asset_description"] = ""
+        else:
+            merged_persistent_emoji["emoji"] = persistent_emoji_choice.get(
+                "emoji", merged_persistent_emoji.get("emoji", "")
+            )
+            merged_persistent_emoji["asset_path"] = persistent_emoji_choice.get("asset_path", "")
+            merged_persistent_emoji["asset_description"] = persistent_emoji_choice.get(
+                "asset_description", ""
+            )
         payload["persistent_emoji"] = merged_persistent_emoji
 
     if source is not None and selection_start is not None and selection_end is not None:

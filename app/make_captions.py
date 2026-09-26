@@ -20,6 +20,7 @@ import json
 import math
 import re
 import sys
+import zlib
 from pathlib import Path
 
 try:
@@ -382,29 +383,14 @@ DEFAULT_EMOJI_MAX_GAP_SECONDS = 6.0
 # to run. Overridable via render_settings' "emoji_reuse_spacing_seconds".
 DEFAULT_EMOJI_REUSE_SPACING_SECONDS = 15.0
 
-# Neutral fallback used only when the dialogue contains no mapped
-# semantic emoji opportunity at all.
-FALLBACK_EMOJI = r"\U0001f632"  # astonished face
-
-# Small rotation of tone-neutral "reaction" emoji used to top a Short up
-# to a user-configured minimum event count once real keyword matches run
-# out (see choose_emoji_events()'s min_events parameter). Reusing existing
-# EMOJI_MAP codepoints so no new cached asset ever needs downloading.
-#
-# None of these four may collide with DEFAULT_EMOJI_BLOCKLIST below --
-# see test_fallback_emoji_rotation_avoids_default_blocklist(). The original
-# rotation (eyes/fire/open-mouth/tears) was replaced entirely because all
-# four of ITS glyphs turned out to be on that list: filtering the old
-# rotation at call time would have silently emptied it (a
-# ZeroDivisionError on rotation_index % len(...), not a soft degrade), so
-# retiring a glyph channel-wide means picking rotation members from
-# outside the retirement list, not filtering around it.
-FALLBACK_EMOJI_ROTATION = (
-    FALLBACK_EMOJI,
-    r"\U0001f92f",  # shocked face with exploding head
-    r"\U0001f635",  # dizzy face
-    r"\U0001f633",  # flushed face
-)
+# There is deliberately no hard-coded fallback emoji list here. Round 7,
+# item 2: the old four-glyph rotation was an implementation detail vetoing an
+# editorial decision -- retiring one of its members (1f632 was the most-used
+# glyph in the round 6 batch) was refused to avoid a `% len` divide-by-zero.
+# The fallback is not an edge case, it is the common path, so it now draws
+# from the local reaction assets (the meme-style images the reference video
+# uses, curated by deleting files -- reliable since round 6's download
+# refusal) minus the blocklist. See fallback_reaction_pool().
 
 # DEFAULT_EMOJI_BLOCKLIST and normalized_emoji_identity() now live in
 # emoji_overlay.py (round 6, item 2: download_emoji() needs them to make a
@@ -795,6 +781,32 @@ def asset_words_from_description(
     )
 
 
+PNG_SIGNATURE = bytes([0x89]) + b"PNG" + bytes([0x0D, 0x0A, 0x1A, 0x0A])
+PNG_IEND_TRAILER = b"IEND" + bytes([0xAE, 0x42, 0x60, 0x82])
+
+
+def is_well_formed_reaction_asset(path: Path) -> bool:
+    """Cheap structural check: a PNG must start with the PNG signature and end
+    exactly at its IEND chunk. Round 7, item 2: 13 assets in assets/emoji
+    carry four junk bytes (".png") after IEND. ffmpeg decodes them once, but
+    under `-loop 1` (emoji_input_arguments) it re-reads the file forever
+    ("Invalid PNG signature 0x2E706E6789504E47") and the render never
+    finishes. They were reachable before only through rare keyword matches;
+    the fallback pool put them on the common path. GIFs are not checked."""
+    if path.suffix.lower() != ".png":
+        return True
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(len(PNG_SIGNATURE))
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - len(PNG_IEND_TRAILER)))
+            tail = handle.read()
+    except OSError:
+        return False
+    return head == PNG_SIGNATURE and tail == PNG_IEND_TRAILER
+
+
 def load_local_reaction_assets() -> list[dict]:
     global LOCAL_ASSET_CACHE
 
@@ -818,6 +830,13 @@ def load_local_reaction_assets() -> list[dict]:
             not in LOCAL_ASSET_EXTENSIONS
             or is_codepoint_asset(path)
         ):
+            continue
+
+        if not is_well_formed_reaction_asset(path):
+            print(
+                f"WARNING: skipping malformed reaction asset {path.name} "
+                "(trailing bytes after PNG IEND would hang ffmpeg's looped input)."
+            )
             continue
 
         description = asset_description(
@@ -935,6 +954,56 @@ def relative_asset_path(path: Path) -> str:
         "\\",
         "/",
     )
+
+
+def fallback_reaction_pool(
+    blocklist: frozenset[str] | None = None,
+) -> list[dict]:
+    """The fallback emoji pool, built at call time: every available local
+    reaction asset that is not on the blocklist, in stable filename order.
+    Each entry has the shape find_emoji() returns for a local match, so it
+    drops straight into an event. Empty when nothing is available -- callers
+    must treat that as "no fallback emoji", never as a reason to reach for a
+    fixed glyph or to index with `% len(pool)`."""
+    if blocklist is None:
+        blocklist = resolve_emoji_blocklist({})
+    return [
+        {
+            "emoji": asset["description"],
+            "asset_path": relative_asset_path(asset["path"]),
+            "asset_description": asset["description"],
+            "asset_type": "local",
+        }
+        for asset in load_local_reaction_assets()
+        if asset["path"].stem.lower() not in blocklist
+    ]
+
+
+def _fallback_step(pool_size: int) -> int:
+    """A stride coprime to pool_size, so consecutive keys land far apart in
+    the (filename-sorted, hence thematically clustered) pool instead of on
+    neighbours -- and still visit every entry before repeating."""
+    step = max(1, round(pool_size * 0.382))
+    while math.gcd(step, pool_size) != 1:
+        step += 1
+    return step
+
+
+def pick_fallback_reaction(
+    pool: list[dict],
+    key: int,
+    avoid: set[str] | None = None,
+) -> dict | None:
+    """Deterministically pick pool entry `key`, skipping asset paths in
+    `avoid` where the pool allows it. None only when the pool is empty."""
+    if not pool:
+        return None
+    step = _fallback_step(len(pool))
+    for offset in range(len(pool)):
+        entry = pool[((int(key) + offset) * step) % len(pool)]
+        if not avoid or entry["asset_path"] not in avoid:
+            return entry
+    return pool[(int(key) * step) % len(pool)]
 
 
 def find_emoji(
@@ -1077,6 +1146,7 @@ def choose_emoji_events(
     emoji_duration_seconds: float | None = None,
     persistent_emoji: dict | None = None,
     emoji_reuse_spacing_seconds: float | None = None,
+    blocklist: frozenset[str] | None = None,
 ) -> list[dict]:
     """
     Pick a sparse, deterministic set of emoji moments.
@@ -1311,7 +1381,28 @@ def choose_emoji_events(
     # that's the usual "at least one reaction" floor, or a user-raised
     # minimum that real keyword matches couldn't fill on their own -- so
     # top up with evenly-spaced, tone-neutral filler reactions.
-    if len(selected) < effective_min and clip_duration > 0:
+    fallback_pool = (
+        fallback_reaction_pool(blocklist)
+        if len(selected) < effective_min and clip_duration > 0
+        else []
+    )
+    if len(selected) < effective_min and clip_duration > 0 and not fallback_pool:
+        # Round 7, item 2: an empty pool disables the filler for this clip
+        # rather than dividing by zero or reaching for a fixed glyph.
+        print(
+            "WARNING: no reaction assets available for fallback emoji "
+            "(none in assets/emoji, or all blocklisted) -- skipping filler."
+        )
+    # The pool is indexed from a per-clip seed so different clips start at
+    # different assets; without it every clip's first filler was the same
+    # rotation entry (1f632, 3 uses across 3 clips in the round 6 batch).
+    # Derived from the clip's opening words because the preview planner
+    # (absolute time) and the render pass (clip-relative time) both see them.
+    fallback_seed = zlib.crc32(
+        " ".join(str(word.get("word", "")) for word in words[:12]).lower().encode("utf-8")
+    )
+
+    if len(selected) < effective_min and clip_duration > 0 and fallback_pool:
 
         fill_count = effective_min - len(selected)
         rotation_index = 0
@@ -1383,6 +1474,11 @@ def choose_emoji_events(
                     fallback_y,
                 )
 
+                fallback = pick_fallback_reaction(
+                    fallback_pool,
+                    fallback_seed + rotation_index,
+                    {str(event.get("asset_path", "")) for event in selected},
+                )
                 selected.append(
                     {
                         "start": candidate_start,
@@ -1391,10 +1487,10 @@ def choose_emoji_events(
                             candidate_start
                             + emoji_duration,
                         ),
-                        "emoji": FALLBACK_EMOJI_ROTATION[
-                            rotation_index
-                            % len(FALLBACK_EMOJI_ROTATION)
-                        ],
+                        "emoji": fallback["emoji"],
+                        "asset_path": fallback["asset_path"],
+                        "asset_description": fallback["asset_description"],
+                        "asset_type": fallback["asset_type"],
                         "matched_word": "fallback_reaction",
                         "position_x": fallback_position_x,
                         "position_y": fallback_position_y,
@@ -2272,6 +2368,7 @@ def main() -> int:
             emoji_duration_seconds,
             persistent_emoji,
             emoji_reuse_spacing_seconds,
+            resolve_emoji_blocklist(render_settings),
         )
 
         previous_emoji_events = []
