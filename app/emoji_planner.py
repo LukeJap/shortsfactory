@@ -389,6 +389,9 @@ def main() -> int:
             persistent_emoji,
             render_settings.get("emoji_reuse_spacing_seconds") or None,
             blocklist,
+            # Absolute source time, same base as `words` here. Without the
+            # real bounds a wordless opening is invisible to the gap check.
+            (start, end),
         )
 
     if args.editor_plan:

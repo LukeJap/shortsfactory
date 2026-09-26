@@ -979,6 +979,20 @@ def fallback_reaction_pool(
     ]
 
 
+def selection_clip_bounds(render_settings: dict) -> tuple[float, float] | None:
+    """The clip's (0, duration) in clip-relative time, from the selection the
+    render was started with; None when no selection is recorded. Words in
+    subtitles.json are clip-relative on the real render pass."""
+    try:
+        start = float(render_settings.get("selection_start"))
+        end = float(render_settings.get("selection_end"))
+    except (TypeError, ValueError):
+        return None
+    if end <= start:
+        return None
+    return (0.0, end - start)
+
+
 def _fallback_step(pool_size: int) -> int:
     """A stride coprime to pool_size, so consecutive keys land far apart in
     the (filename-sorted, hence thematically clustered) pool instead of on
@@ -1057,6 +1071,32 @@ def find_emoji(
             }
 
     return {}
+
+
+def _largest_emoji_gap(
+    events: list[dict],
+    clip_start: float,
+    clip_end: float,
+) -> tuple[float, float] | None:
+    """(length, begin) of the largest effect-free stretch, head and tail
+    included, ignoring persistent events like largest_emoji_gap_seconds().
+    None when the clip has no duration."""
+    if clip_end <= clip_start:
+        return None
+    countable = sorted(
+        (event for event in events if event.get("origin") != "persistent"),
+        key=lambda event: float(event["start"]),
+    )
+    best = (0.0, clip_start)
+    cursor = clip_start
+    for event in countable:
+        gap = float(event["start"]) - cursor
+        if gap > best[0]:
+            best = (gap, cursor)
+        cursor = max(cursor, float(event.get("end", event["start"])))
+    if clip_end - cursor > best[0]:
+        best = (clip_end - cursor, cursor)
+    return best
 
 
 def largest_emoji_gap_seconds(
@@ -1147,6 +1187,7 @@ def choose_emoji_events(
     persistent_emoji: dict | None = None,
     emoji_reuse_spacing_seconds: float | None = None,
     blocklist: frozenset[str] | None = None,
+    clip_bounds: tuple[float, float] | None = None,
 ) -> list[dict]:
     """
     Pick a sparse, deterministic set of emoji moments.
@@ -1196,6 +1237,15 @@ def choose_emoji_events(
        the same identity) beats leaving the gap open; variety stays the
        pass-1 preference, not a hard veto. The generic filler loop below is
        the last resort, only for whatever gap/count neither pass closed.
+
+    clip_bounds (round 7, item 3) is the clip's real (start, end) in the same
+    time base as `words`. Without it the clip is taken to run from the first
+    word to the last, so a wordless opening -- a clip may start on silence --
+    is invisible to the gap check: the round 7 "Feud for Food" clip had 22s
+    with no effect and the log still reported a 3.7s largest gap. After the
+    word-anchored passes, any stretch still longer than emoji_max_gap_seconds
+    (opening and tail included) gets a time-anchored fallback emoji at its
+    midpoint. Word-anchored placement stays the preference.
     """
 
     if not words:
@@ -1216,6 +1266,12 @@ def choose_emoji_events(
         )
         or clip_start
     )
+
+    if clip_bounds is not None:
+        bounds_start, bounds_end = float(clip_bounds[0]), float(clip_bounds[1])
+        if bounds_end > bounds_start:
+            clip_start = min(clip_start, bounds_start)
+            clip_end = max(clip_end, bounds_end)
 
     clip_duration = max(
         0.0,
@@ -1505,11 +1561,71 @@ def choose_emoji_events(
             # farther along the clip, still gets its own independent
             # chance rather than abandoning the whole fill.
 
+    # The energy/min-events cap applies to the word-anchored selection only.
+    # Gap fills below are coverage, not extra reactions: applied after this
+    # truncation they can never be cut by it (round 7 live run: 6 tail fills
+    # were placed and then dropped by selected[:effective_max], leaving a
+    # 13.4s gap the log still warned about).
+    selected.sort(
+        key=lambda event: event["start"]
+    )
+    selected = selected[:effective_max]
+
+    # Time-anchored last resort (round 7, item 3): the passes above are all
+    # word-anchored, so a stretch with no words -- a wordless opening, a long
+    # silent beat -- can never be closed by them. Split the largest remaining
+    # gap at its midpoint until none exceeds the target.
+    if gap_target and clip_duration > 0:
+        gap_pool = fallback_pool or fallback_reaction_pool(blocklist)
+        gap_seed = fallback_seed + 1000
+        placed = 0
+        for _ in range(64):
+            gap = _largest_emoji_gap(selected, clip_start, clip_end)
+            if gap is None or gap[0] <= gap_target:
+                break
+            if not gap_pool:
+                print(
+                    "WARNING: no reaction assets available to close an emoji "
+                    f"gap of {gap[0]:.1f}s -- leaving it open."
+                )
+                break
+            gap_length, gap_begin = gap
+            # Centre an event of emoji_duration in the gap so both halves
+            # come out equal; a gap shorter than that is filled edge to edge.
+            gap_event_start = gap_begin + max(0.0, (gap_length - emoji_duration) / 2)
+            fallback = pick_fallback_reaction(
+                gap_pool,
+                gap_seed + placed,
+                {str(event.get("asset_path", "")) for event in selected},
+            )
+            fallback_x, fallback_y = event_default_position_px(
+                len(selected), caption_anchor_y, content_band
+            )
+            fallback_position_x, fallback_position_y = emoji_pixel_to_fraction(
+                fallback_x, fallback_y
+            )
+            selected.append(
+                {
+                    "start": gap_event_start,
+                    "end": min(clip_end, gap_event_start + emoji_duration),
+                    "emoji": fallback["emoji"],
+                    "asset_path": fallback["asset_path"],
+                    "asset_description": fallback["asset_description"],
+                    "asset_type": fallback["asset_type"],
+                    "matched_word": "gap_fill",
+                    "position_x": fallback_position_x,
+                    "position_y": fallback_position_y,
+                }
+            )
+            placed += 1
+        if placed:
+            print(f"Time-anchored gap fill: placed {placed} emoji event(s).")
+
     selected.sort(
         key=lambda event: event["start"]
     )
 
-    final_events = selected[:effective_max]
+    final_events = selected
 
     # Verify the gap, don't assume it -- the filler loop above can fail to
     # close a gap (every nearby word already spoken for by the spacing
@@ -2369,6 +2485,7 @@ def main() -> int:
             persistent_emoji,
             emoji_reuse_spacing_seconds,
             resolve_emoji_blocklist(render_settings),
+            selection_clip_bounds(render_settings),
         )
 
         previous_emoji_events = []

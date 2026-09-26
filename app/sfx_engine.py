@@ -67,12 +67,18 @@ except ImportError:
     )
 
 try:
+    from .silence_gaps import SILENCE_GAP_SECONDS, silence_gap_anchors
+except ImportError:
+    from silence_gaps import SILENCE_GAP_SECONDS, silence_gap_anchors
+
+try:
     from .pipeline_paths import (
         COMBINED_EDIT_PLAN_PATH,
         EDITOR_ASSET_PLAN_PATH,
         SFX_PLAN_PATH,
         SUBTITLES_PATH,
         TEMPORAL_EDIT_PLAN_PATH,
+        TEMPORAL_SCENE_PLAN_PATH,
         VISUAL_EDIT_PLAN_PATH,
     )
 except ImportError:
@@ -82,6 +88,7 @@ except ImportError:
         SFX_PLAN_PATH,
         SUBTITLES_PATH,
         TEMPORAL_EDIT_PLAN_PATH,
+        TEMPORAL_SCENE_PLAN_PATH,
         VISUAL_EDIT_PLAN_PATH,
     )
 
@@ -3929,6 +3936,90 @@ def fallback_editor_candidates(
     return candidates
 
 
+# Round 7, item 3: a clip may start on silence, but it must still carry
+# effects. Every SFX source above is anchored on a word or a planned visual
+# event, so a wordless stretch produces no candidate at all -- the round 7
+# "Feud for Food" clip had no SFX until 21.1s. Fills are added AFTER
+# select_events(), outside its energy cap: the cap ranks by score and would
+# simply drop a low-scoring fill while real events cluster elsewhere.
+# A scene plan only describes this clip's timeline if it is about as long as
+# the span being covered; a stale or differently-cut plan is ignored.
+SCENE_PLAN_DURATION_TOLERANCE_SECONDS = 1.0
+
+
+def scene_cuts_for_span(
+    span_duration: float,
+) -> list[float]:
+    plan = read_json(
+        TEMPORAL_SCENE_PLAN_PATH
+    )
+    if not isinstance(plan, dict):
+        return []
+    if abs(
+        as_float(
+            plan.get("duration_seconds", 0.0)
+        )
+        - span_duration
+    ) > SCENE_PLAN_DURATION_TOLERANCE_SECONDS:
+        return []
+    cuts = plan.get("cuts", [])
+    if not isinstance(cuts, list):
+        return []
+    return sorted(
+        as_float(cut)
+        for cut in cuts
+    )
+
+
+def silence_gap_candidates(
+    events: list[dict[str, Any]],
+    span_start: float,
+    span_end: float,
+    *,
+    scene_cuts: list[float] | None = None,
+    time_basis: str = "source",
+    max_gap: float = SILENCE_GAP_SECONDS,
+) -> list[dict[str, Any]]:
+    """Candidates for every stretch of [span_start, span_end] longer than
+    max_gap with no event in `events`, opening and tail included (geometry in
+    silence_gaps.silence_gap_anchors). A scene-anchored fill is a whoosh, a
+    fixed-interval fill a light pop."""
+    candidates: list[dict[str, Any]] = []
+    for anchor, scene_anchored in silence_gap_anchors(
+        events,
+        span_start,
+        span_end,
+        scene_cuts=scene_cuts,
+        max_gap=max_gap,
+    ):
+        category = "whoosh" if scene_anchored else "pop"
+        candidates.append(
+            {
+                "start": round(anchor, 3),
+                "end": round(
+                    min(span_end, anchor + CATEGORY_DURATIONS[category]),
+                    3,
+                ),
+                "category": category,
+                "label": CATEGORY_LABELS[category],
+                "score": 50.0,
+                "reason": (
+                    "silence coverage (scene change)"
+                    if scene_anchored
+                    else "silence coverage (fixed interval)"
+                ),
+                "source_event_type": "silence_gap",
+                "source_treatment": "accent",
+                "recipe": "silence_gap",
+                "trigger": "silence_gap",
+                "stack_id": "",
+                "hero": False,
+                "time_basis": time_basis,
+            }
+        )
+    return candidates
+
+
 def editor_candidates(
     selection_start: float,
     selection_end: float,
@@ -4049,6 +4140,16 @@ def write_editor_sfx_plan(
         energy,
         selection_start=selection_start,
         selection_end=selection_end,
+    )
+    selected = selected + silence_gap_candidates(
+        selected,
+        selection_start,
+        selection_end,
+        scene_cuts=[
+            selection_start + cut
+            for cut in scene_cuts_for_span(selection_end - selection_start)
+        ],
+        time_basis="source",
     )
     local_assets = index_local_assets()
     plan["local_asset_counts"] = local_asset_counts(
@@ -4270,6 +4371,19 @@ def main() -> int:
         candidates,
         energy,
     )
+    video_duration = probe_duration(
+        VIDEO_PATH
+    )
+    if video_duration > 0:
+        # The render path works on the final rendered timeline, so the span
+        # is the whole video and scene cuts need no offset.
+        selected = selected + silence_gap_candidates(
+            selected,
+            0.0,
+            video_duration,
+            scene_cuts=scene_cuts_for_span(video_duration),
+            time_basis="final_output",
+        )
     local_assets = index_local_assets()
     plan["local_asset_counts"] = local_asset_counts(
         local_assets

@@ -685,3 +685,112 @@ def test_malformed_png_reaction_assets_are_excluded_from_every_pool(monkeypatch,
     pool = fallback_reaction_pool(frozenset())
     assert [Path(e["asset_path"]).stem for e in pool] == ["11-good-one"]
     assert "skipping malformed reaction asset 22-junk-tail.png" in capsys.readouterr().out
+
+
+# ---- Round 7, item 3: effects during silence --------------------------------
+
+def _spoken(start, count, step=0.6):
+    return [
+        {"word": f"w{i}", "start": start + i * step, "end": start + i * step + 0.4}
+        for i in range(count)
+    ]
+
+
+def _roaming(events):
+    return [e for e in events if e.get("origin") != "persistent"]
+
+
+def test_wordless_opening_is_covered_when_clip_bounds_are_known(monkeypatch, tmp_path, capsys):
+    # The round 7 "Feud for Food" clip: nothing spoken for the first 22s, and
+    # frames at 2s/6s/10s showed no effect at all. Without the real bounds the
+    # gap check began at the first word, so the log said "largest gap 3.7s".
+    _fake_assets(monkeypatch, tmp_path, [f"{i}-asset" for i in range(12)])
+    words = _spoken(22.0, 30)  # speech from 22s to ~40s
+
+    events = choose_emoji_events(
+        [], words, "PUNCHY", emoji_max_gap_seconds=6.0, clip_bounds=(0.0, 40.0),
+        blocklist=frozenset(),
+    )
+
+    assert make_captions.largest_emoji_gap_seconds(_roaming(events), 0.0, 40.0) <= 6.0
+    opening = [e for e in _roaming(events) if e["start"] < 22.0]
+    assert opening, "the wordless opening must carry at least one emoji"
+    assert all(e["asset_type"] == "local" for e in opening)
+    assert "gap_fill" in {e["matched_word"] for e in opening}
+
+
+def test_without_clip_bounds_the_wordless_opening_is_still_invisible(monkeypatch, tmp_path):
+    # Documents the pre-fix behaviour so a caller that omits bounds is known to
+    # get the old word-span view rather than a silent change.
+    _fake_assets(monkeypatch, tmp_path, [f"{i}-asset" for i in range(12)])
+    words = _spoken(22.0, 30)
+
+    events = choose_emoji_events(
+        [], words, "PUNCHY", emoji_max_gap_seconds=6.0, blocklist=frozenset()
+    )
+
+    assert min(e["start"] for e in _roaming(events)) >= 22.0
+
+
+def test_wordless_tail_is_covered(monkeypatch, tmp_path):
+    _fake_assets(monkeypatch, tmp_path, [f"{i}-asset" for i in range(12)])
+    words = _spoken(0.0, 20)  # speech 0-12s, clip runs to 30s
+
+    events = choose_emoji_events(
+        [], words, "PUNCHY", emoji_max_gap_seconds=6.0, clip_bounds=(0.0, 30.0),
+        blocklist=frozenset(),
+    )
+
+    assert make_captions.largest_emoji_gap_seconds(_roaming(events), 0.0, 30.0) <= 6.0
+    assert max(e["start"] for e in _roaming(events)) > 20.0
+
+
+def test_gap_fill_does_not_fire_when_words_already_cover_the_clip(monkeypatch, tmp_path):
+    _fake_assets(monkeypatch, tmp_path, [f"{i}-asset" for i in range(12)])
+    words = _spoken(0.0, 60)  # speech across the whole 36s
+
+    events = choose_emoji_events(
+        [], words, "PUNCHY", emoji_max_gap_seconds=6.0, clip_bounds=(0.0, 36.0),
+        blocklist=frozenset(),
+    )
+
+    assert "gap_fill" not in {e.get("matched_word") for e in events}
+    assert make_captions.largest_emoji_gap_seconds(_roaming(events), 0.0, 36.0) <= 6.0
+
+
+def test_gap_fill_with_an_empty_pool_warns_and_leaves_the_gap(monkeypatch, tmp_path, capsys):
+    _fake_assets(monkeypatch, tmp_path, [])
+    words = _spoken(22.0, 30)
+
+    events = choose_emoji_events(
+        [], words, "PUNCHY", emoji_max_gap_seconds=6.0, clip_bounds=(0.0, 40.0),
+        blocklist=frozenset(),
+    )
+
+    assert "gap_fill" not in {e.get("matched_word") for e in events}
+    assert "no reaction assets available" in capsys.readouterr().out
+
+
+def test_selection_clip_bounds_reads_the_render_selection():
+    assert make_captions.selection_clip_bounds({"selection_start": 51.1, "selection_end": 99.06}) == (
+        0.0, 99.06 - 51.1,
+    )
+    assert make_captions.selection_clip_bounds({}) is None
+    assert make_captions.selection_clip_bounds({"selection_start": 9, "selection_end": 3}) is None
+    assert make_captions.selection_clip_bounds({"selection_start": "x", "selection_end": 3}) is None
+
+
+def test_gap_fills_are_not_cut_by_the_word_anchored_event_cap(monkeypatch, tmp_path):
+    # Round 7 live run ("Feud for Food", 84.6s, speech only 22-62s): tail fills
+    # were placed and then dropped by selected[:effective_max], leaving a 13.4s
+    # gap while the log still warned about it.
+    _fake_assets(monkeypatch, tmp_path, [f"{i}-asset" for i in range(20)])
+    words = _spoken(22.0, 70)  # speech 22s to ~64s
+
+    events = choose_emoji_events(
+        [], words, "PUNCHY", emoji_max_gap_seconds=6.0, clip_bounds=(0.0, 84.6),
+        blocklist=frozenset(),
+    )
+
+    assert make_captions.largest_emoji_gap_seconds(_roaming(events), 0.0, 84.6) <= 6.0
+    assert max(e["start"] for e in _roaming(events)) > 70.0

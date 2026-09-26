@@ -43,6 +43,11 @@ except ImportError:
     from canvas_config import OUTPUT_HEIGHT, OUTPUT_WIDTH
 
 try:
+    from .silence_gaps import silence_gap_anchors
+except ImportError:
+    from silence_gaps import silence_gap_anchors
+
+try:
     from .pipeline_paths import (
         MOTION_SCENE_PLAN_PATH as MOTION_SCENE_PLAN,
         SHOT_TYPE_MOTION_PLAN_PATH as MOTION_SHOT_PLAN,
@@ -1473,6 +1478,54 @@ def apply_motion(
         TEMP_PATH,
         VIDEO_PATH,
     )
+
+
+SILENCE_GAP_MOTION_SECONDS = 1.1
+SILENCE_GAP_MOTION_ZOOM = 1.05
+
+
+def silence_gap_motion_events(
+    events: list[dict[str, Any]],
+    duration: float,
+    scene_cuts: list[float],
+    energy: str,
+) -> list[dict[str, Any]]:
+    """Round 7, item 3: motion/visual-FX beats for stretches the word-anchored
+    sources left empty (a wordless opening, a long silent beat). Every other
+    motion source triggers on a spoken word, so the round 7 "Feud for Food"
+    clip had no motion until 21s. Anchored on a scene cut where one is close
+    enough, else at a fixed interval; a gentle slow push, not a punch, since
+    nothing is being emphasised. Returns only the new events."""
+    if duration <= 0:
+        return []
+    fills = []
+    for anchor, scene_anchored in silence_gap_anchors(
+        events, 0.0, duration, scene_cuts=scene_cuts
+    ):
+        start = max(
+            0.0,
+            min(anchor - SILENCE_GAP_MOTION_SECONDS / 2, duration - SILENCE_GAP_MOTION_SECONDS),
+        )
+        end = min(duration, start + SILENCE_GAP_MOTION_SECONDS)
+        if end - start < 0.3:
+            continue
+        fills.append(
+            {
+                "start": round(start, 3),
+                "end": round(end, 3),
+                "zoom": SILENCE_GAP_MOTION_ZOOM,
+                "trigger_word": "silence_gap",
+                "energy": energy,
+                "movement": "slow_push",
+                "reason": (
+                    "silence coverage (scene change)"
+                    if scene_anchored
+                    else "silence coverage (fixed interval)"
+                ),
+                "source": "silence_gap",
+            }
+        )
+    return fills
 
 
 def write_motion_plan(

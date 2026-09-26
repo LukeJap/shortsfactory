@@ -45,6 +45,7 @@ try:
         classify_motion_shots,
         detect_motion_scene_cuts,
         enrich_motion_events,
+        silence_gap_motion_events,
         load_json,
         probe_video,
         write_motion_plan,
@@ -59,6 +60,7 @@ except ImportError:
         classify_motion_shots,
         detect_motion_scene_cuts,
         enrich_motion_events,
+        silence_gap_motion_events,
         load_json,
         probe_video,
         write_motion_plan,
@@ -309,6 +311,22 @@ def main() -> int:
                 fallback_motion_events,
                 edit_energy,
             )
+            silence_fills = silence_gap_motion_events(
+                motion_events,
+                duration,
+                scene_cuts,
+                edit_energy,
+            )
+            if silence_fills:
+                print(
+                    f"Silence coverage: adding {len(silence_fills)} "
+                    "motion event(s) to stretches with no motion.",
+                    flush=True,
+                )
+                motion_events = sorted(
+                    motion_events + silence_fills,
+                    key=lambda event: float(event.get("start", 0.0) or 0.0),
+                )
 
             write_motion_plan(
                 duration,
