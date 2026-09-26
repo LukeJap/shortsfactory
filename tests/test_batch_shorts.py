@@ -151,7 +151,7 @@ def test_render_one_clip_writes_profile_before_rendering_and_claims_output(tmp_p
     out_dir.mkdir()
 
     entry = batch_shorts.render_one_clip(
-        1, 1, _make_candidate(), Path("input/episode.mp4"), out_dir, {}, "deadbeef", set(),
+        1, 1, _make_candidate(), Path("input/episode.mp4"), out_dir, out_dir / "_run", {}, "deadbeef", set(),
     )
 
     assert call_order == ["profile", "render"]
@@ -169,8 +169,13 @@ def test_render_one_clip_writes_profile_before_rendering_and_claims_output(tmp_p
     assert entry["render_seconds"] is not None
 
     dest_video = out_dir / "01_peanut-butter-and-jam-toast.mp4"
-    dest_meta = out_dir / "01_peanut-butter-and-jam-toast.json"
+    dest_meta = out_dir / "_run" / "01_peanut-butter-and-jam-toast.json"
     assert dest_video.read_bytes() == b"fake render"
+    # Round 7, item 5: the batch folder holds only the finished MP4s; metadata
+    # (and the per-clip log, and batch.json) live in _run/.
+    assert sorted(p.name for p in out_dir.iterdir() if p.is_file()) == [
+        "01_peanut-butter-and-jam-toast.mp4"
+    ]
     # Claimed out of output/ -- the fixed path render.py always writes to
     # must be free again before the next clip's render can start.
     assert not rendered_output.exists()
@@ -211,7 +216,7 @@ def test_failed_render_marks_clip_failed_and_batch_continues(tmp_path, monkeypat
 
     used_slugs: set = set()
     results = [
-        batch_shorts.render_one_clip(i, 2, c, Path("input/episode.mp4"), out_dir, {}, "h", used_slugs)
+        batch_shorts.render_one_clip(i, 2, c, Path("input/episode.mp4"), out_dir, out_dir / "_run", {}, "h", used_slugs)
         for i, c in enumerate((broken, good), start=1)
     ]
 
@@ -231,7 +236,7 @@ def test_render_one_clip_fails_loudly_when_output_missing_instead_of_mislabellin
     out_dir.mkdir()
 
     entry = batch_shorts.render_one_clip(
-        1, 1, _make_candidate(), Path("input/episode.mp4"), out_dir, {}, "h", set(),
+        1, 1, _make_candidate(), Path("input/episode.mp4"), out_dir, out_dir / "_run", {}, "h", set(),
     )
 
     assert entry["status"] == "failed"
@@ -256,7 +261,7 @@ def test_a_blocked_title_fails_the_clip_before_it_reaches_the_filename(tmp_path,
     out_dir.mkdir()
 
     entry = batch_shorts.render_one_clip(
-        1, 1, _make_candidate(title="The Xyzterm Scandal"), Path("input/episode.mp4"), out_dir, {}, "h", set(),
+        1, 1, _make_candidate(title="The Xyzterm Scandal"), Path("input/episode.mp4"), out_dir, out_dir / "_run", {}, "h", set(),
     )
 
     assert entry["status"] == "failed"
@@ -287,7 +292,7 @@ def test_a_clean_title_is_unaffected_by_the_term_guard(tmp_path, monkeypatch):
     out_dir.mkdir()
 
     entry = batch_shorts.render_one_clip(
-        1, 1, _make_candidate(), Path("input/episode.mp4"), out_dir, {}, "h", set(),
+        1, 1, _make_candidate(), Path("input/episode.mp4"), out_dir, out_dir / "_run", {}, "h", set(),
     )
 
     assert entry["status"] == "success"
@@ -310,7 +315,7 @@ def test_clip_slugs_are_unique_within_a_batch(tmp_path, monkeypatch):
 
     entries = [
         batch_shorts.render_one_clip(
-            i, 2, _make_candidate(title="Same Title"), Path("input/e.mp4"), out_dir, {}, "h", used_slugs,
+            i, 2, _make_candidate(title="Same Title"), Path("input/e.mp4"), out_dir, out_dir / "_run", {}, "h", used_slugs,
         )
         for i in (1, 2)
     ]
@@ -318,3 +323,23 @@ def test_clip_slugs_are_unique_within_a_batch(tmp_path, monkeypatch):
     assert entries[0]["slug"] != entries[1]["slug"]
     assert (out_dir / "01_same-title.mp4").exists()
     assert (out_dir / "02_same-title-2.mp4").exists()
+
+
+def test_batch_summary_and_contact_sheet_go_to_the_run_dir(tmp_path):
+    # Round 7, item 5: only MP4s in the batch folder; everything else in _run/.
+    out_dir = tmp_path / "batch"
+    run_dir = out_dir / batch_shorts.RUN_SUBDIR
+    run_dir.mkdir(parents=True)
+    (run_dir / "01_clip.log").write_text(
+        "Using cached emoji: \U0001f632 [1f632.png]\n", encoding="utf-8"
+    )
+    args = batch_shorts.parse_args(["--source", "s.mp4", "--transcript", "t.json"])
+
+    summary = batch_shorts.write_batch_summary(
+        out_dir, run_dir, args, Path("s.mp4"), Path("t.json"), Path("p.json"), {}, "h", [], 1.0
+    )
+    sheet = batch_shorts.write_contact_sheet(run_dir)
+
+    assert summary == run_dir / "batch.json"
+    assert sheet == run_dir / "emoji_contact_sheet.html" and sheet.exists()
+    assert list(p.name for p in out_dir.iterdir()) == ["_run"]  # nothing else at the top level

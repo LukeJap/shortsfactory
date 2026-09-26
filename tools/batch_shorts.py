@@ -57,6 +57,11 @@ from persistent_title import (  # noqa: E402
 )
 from caption_term_guard import CaptionGuardViolation, check_generated_text  # noqa: E402
 
+# Round 7, item 5: the batch folder holds only the finished MP4s -- that is
+# the point of the "Make 10 Clips" button -- so everything else (analyze.log,
+# per-clip logs and metadata, batch.json, the emoji contact sheet) lives here.
+RUN_SUBDIR = "_run"
+
 ANALYZE_SCRIPT = APP_DIR / "analyze.py"
 RENDER_SCRIPT = APP_DIR / "render.py"
 ANALYSIS_PATH = ROOT / "output" / "analysis.json"
@@ -150,7 +155,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--out-dir",
         default=None,
-        help="Where finished MP4s and metadata land (default: batches/<source-name>).",
+        help=(
+            "Batch folder (default: batches/<source-name>). It holds only the "
+            "finished MP4s; logs, per-clip metadata, batch.json and the emoji "
+            "contact sheet go in <out-dir>/_run/."
+        ),
     )
     return parser.parse_args(argv)
 
@@ -471,6 +480,7 @@ def render_one_clip(
     candidate: dict[str, Any],
     source: Path,
     out_dir: Path,
+    run_dir: Path,
     profile: dict[str, Any],
     phash: str,
     used_slugs: set[str],
@@ -526,8 +536,8 @@ def render_one_clip(
     stem = f"{index:02d}_{slug}"
 
     dest_video = out_dir / f"{stem}.mp4"
-    dest_meta = out_dir / f"{stem}.json"
-    clip_log_path = out_dir / f"{stem}.log"
+    dest_meta = run_dir / f"{stem}.json"
+    clip_log_path = run_dir / f"{stem}.log"
 
     entry: dict[str, Any] = {
         "index": index,
@@ -640,6 +650,7 @@ def render_one_clip(
 
 def write_batch_summary(
     out_dir: Path,
+    run_dir: Path,
     args: argparse.Namespace,
     source: Path,
     transcript: Path,
@@ -665,9 +676,30 @@ def write_batch_summary(
         "failed": len(results) - len(succeeded),
         "clips": results,
     }
-    path = out_dir / "batch.json"
+    path = run_dir / "batch.json"
     write_json(path, summary)
     return path
+
+
+def write_contact_sheet(run_dir: Path) -> Path | None:
+    """Emoji contact sheet for this batch, in run_dir. Best effort: it is a
+    review aid, so any failure is logged and never fails the batch."""
+    try:
+        import emoji_contact_sheet
+        from emoji_overlay import load_emoji_blocklist
+
+        usage, unresolved = emoji_contact_sheet.collect_usage(run_dir)
+        sheet = run_dir / "emoji_contact_sheet.html"
+        sheet.write_text(
+            emoji_contact_sheet.render_sheet_html(
+                usage, unresolved, run_dir.parent.name, load_emoji_blocklist()
+            ),
+            encoding="utf-8",
+        )
+        return sheet
+    except Exception as exc:  # noqa: BLE001 - never fail a finished batch over this
+        log(f"Contact sheet skipped: {exc}")
+        return None
 
 
 # ---------------------------------------------------------------------
@@ -687,7 +719,8 @@ def main(argv: list[str] | None = None) -> int:
     phash = profile_hash(profile)
 
     out_dir = resolve_out_dir(args.out_dir, source)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = out_dir / RUN_SUBDIR
+    run_dir.mkdir(parents=True, exist_ok=True)
 
     log("=== ShortsFactory Phase A batch ===")
     log(f"Source: {source}")
@@ -704,7 +737,7 @@ def main(argv: list[str] | None = None) -> int:
     apply_profile(profile)
 
     log("Running clip discovery...")
-    analyze_log = out_dir / "analyze.log"
+    analyze_log = run_dir / "analyze.log"
     returncode = run_analyze(source, transcript, args.max_clips, analyze_log)
     if returncode != 0:
         raise SystemExit(f"Clip discovery failed (exit {returncode}); see {analyze_log}")
@@ -731,6 +764,7 @@ def main(argv: list[str] | None = None) -> int:
                 candidate,
                 source,
                 out_dir,
+                run_dir,
                 profile,
                 phash,
                 used_slugs,
@@ -739,8 +773,10 @@ def main(argv: list[str] | None = None) -> int:
 
     wall_clock = time.monotonic() - batch_start
     summary_path = write_batch_summary(
-        out_dir, args, source, transcript, profile_path, profile, phash, results, wall_clock,
+        out_dir, run_dir, args, source, transcript, profile_path, profile, phash, results,
+        wall_clock,
     )
+    write_contact_sheet(run_dir)
 
     succeeded = sum(1 for r in results if r["status"] == "success")
     log()
