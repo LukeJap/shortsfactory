@@ -53,6 +53,7 @@ from sfx_engine import (
     sfx_linear_gain_for_clip,
 )
 
+from .. import audio_debug
 from ..constants import ROOT
 from ..helpers import show_message
 
@@ -640,7 +641,7 @@ class EditorAssetsMixin:
                 ):
                     start_ms = self.player.position()
 
-                self.player.setPosition(
+                self.seek_video(
                     start_ms
                 )
                 self.timeline.setValue(
@@ -648,9 +649,6 @@ class EditorAssetsMixin:
                 )
                 self.reveal_timeline_time(
                     start_ms
-                )
-                self.update_emoji_preview_overlay(
-                    self.player.position()
                 )
 
             return
@@ -663,7 +661,7 @@ class EditorAssetsMixin:
             if clip is not None:
                 start_ms = int(round(float(clip.get("start", 0.0) or 0.0) * 1000))
                 end_ms = int(round(float(clip.get("end", clip.get("start", 0.0)) or 0.0) * 1000))
-                self.player.setPosition(start_ms)
+                self.seek_video(start_ms)
                 self.timeline.setValue(start_ms)
                 self.reveal_timeline_range(start_ms, end_ms)
             return
@@ -703,7 +701,7 @@ class EditorAssetsMixin:
             ):
                 start_ms = self.player.position()
 
-            self.player.setPosition(
+            self.seek_video(
                 start_ms
             )
             self.timeline.setValue(
@@ -1451,8 +1449,16 @@ class EditorAssetsMixin:
     ):
 
         if not self.editor_asset_context_matches_current_selection():
+            if audio_debug.ENABLED and not getattr(self, "_sfx_ctx_logged", False):
+                self._sfx_ctx_logged = True
+                audio_debug.log(
+                    "SFX preview idle: editor plan context does not match the "
+                    f"current selection (ctx={self.current_editor_asset_context()}, "
+                    f"plan_sfx={len(clips_of_kind(self.editor_asset_plan, 'SFX', active_only=True))})"
+                )
             self.sfx_preview_triggered.clear()
             return
+        self._sfx_ctx_logged = False
 
         if (
             self.player.playbackState()
@@ -1524,6 +1530,10 @@ class EditorAssetsMixin:
                     clip_id
                 )
                 if clip_id not in self.sfx_preview_triggered:
+                    audio_debug.log(
+                        f"SFX trigger {clip_id} at pos={position_ms} window=[{start_ms},{end_ms}] "
+                        f"asset_exists={Path(str(clip.get('asset_path', '') or '')).exists()}"
+                    )
                     self.play_sfx_preview_clip(
                         clip
                     )

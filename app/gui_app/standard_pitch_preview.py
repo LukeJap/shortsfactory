@@ -24,6 +24,7 @@ class StandardPitchPreview:
         self._sink: QAudioSink | None = None
         self._device = None
         self._pending = bytearray()
+        self.last_start_ms: int | None = None
         self._timer = QTimer(parent)
         self._timer.setInterval(10)
         self._timer.timeout.connect(self._pump_audio)
@@ -40,6 +41,7 @@ class StandardPitchPreview:
         if not audio_filter or not source_path.is_file():
             return False
         self.stop()
+        self.last_start_ms = int(position_ms)
         audio_format = QAudioFormat()
         audio_format.setSampleRate(self.SAMPLE_RATE)
         audio_format.setChannelCount(self.CHANNELS)

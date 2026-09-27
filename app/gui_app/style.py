@@ -644,6 +644,12 @@ STYLESHEET =            """
                 border: 1px solid #d04b5f;
             }
 
+            QPushButton#MusicButton:disabled, QPushButton#AIButton:disabled {
+                color: #6e676a;
+                background: #1a1518;
+                border: 1px solid #3b3238;
+            }
+
             QPushButton#QuietButton {
                 color: #9d9089;
                 background: #131417;
@@ -737,14 +743,16 @@ STYLESHEET =            """
                 font-weight: 700;
             }
 
-            QProgressBar#RenderProgressBar {
+            QProgressBar#RenderProgressBar, QDialog QProgressBar {
                 background: #070708;
                 border: 1px solid #30292D;
                 border-radius: 3px;
                 height: 16px;
+                text-align: center;
+                color: #F2ECE4;
             }
 
-            QProgressBar#RenderProgressBar::chunk {
+            QProgressBar#RenderProgressBar::chunk, QDialog QProgressBar::chunk {
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #741C28, stop:0.55 #C9384F, stop:1 #F0A85A);
                 border-radius: 2px;
             }

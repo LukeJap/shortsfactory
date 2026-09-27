@@ -157,6 +157,7 @@ from ..settings_keys import (
     RECAP_TARGET_DURATION_SECONDS,
     RECAP_VOICE,
 )
+from .. import audio_debug
 from ..constants import ROOT
 from ..helpers import show_message
 
@@ -458,6 +459,12 @@ class RecapMixin:
             self.stop_standard_pitch_preview()
         if hasattr(self, "update_native_preview_audio_mute"):
             self.update_native_preview_audio_mute()
+        # stop_standard_pitch_preview() above killed the pitched stream and the
+        # native output is muted in its favour; while playing, bring it back
+        # (a no-op in Recap, where the native player is the audio).
+        if hasattr(self, "schedule_standard_pitch_preview_restart"):
+            self.schedule_standard_pitch_preview_restart()
+        audio_debug.dump(self, f"after set_recap_mode({self.recap_mode})")
         if recap_mode:
             self.refresh_recap_status()
 

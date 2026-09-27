@@ -16,6 +16,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, Qt, QTimer, QUrl
 from PySide6.QtMultimedia import QMediaPlayer
 
+from .. import audio_debug
 from ..helpers import format_precise_time, format_time
 from ..settings_keys import PREVIEW_VOLUME
 from standard_audio_pitch import build_standard_audio_preview_filter
@@ -203,6 +204,7 @@ class PlaybackMixin:
         self.player.setPosition(
             0
         )
+        audio_debug.dump(self, f"after load_video({path.name})")
         self.play_button.setEnabled(
             False
         )
@@ -404,6 +406,7 @@ class PlaybackMixin:
             self.player.pause()
             self.stop_standard_pitch_preview()
             self.update_native_preview_audio_mute()
+            audio_debug.dump(self, "after Pause")
 
         else:
 
@@ -434,6 +437,7 @@ class PlaybackMixin:
             self.update_play_button(
                 QMediaPlayer.PlaybackState.PlayingState
             )
+            audio_debug.dump(self, "after Play")
 
             QTimer.singleShot(
                 350,
@@ -668,6 +672,20 @@ class PlaybackMixin:
         if is_scrubbing and (now - last_seek_time) < 0.08:
             return
         self._last_actual_seek_time = now
+        self._apply_player_seek(position)
+        audio_debug.dump(self, f"after seek_video({position})")
+
+    def _apply_player_seek(
+        self,
+        position: int,
+    ):
+        """The one place the preview transport is moved.
+
+        The Standard pitch/speed preview is a separate FFmpeg->QAudioSink
+        stream that the native player is muted in favour of; it only follows
+        the picture if it is restarted here. Any caller that bare-calls
+        player.setPosition() leaves that stream playing from the old spot.
+        """
 
         was_playing = (
             self.player.playbackState()
@@ -1082,29 +1100,7 @@ class PlaybackMixin:
             if not is_dragging or (now - last_seek_time) >= 0.08:
 
                 self._last_actual_seek_time = now
-
-                was_playing = (
-                    self.player.playbackState()
-                    == QMediaPlayer.PlaybackState.PlayingState
-                )
-
-                self.player.setPosition(
-                    target_position
-                )
-
-                if not was_playing and not self.paused_seek_refresh_pending:
-
-                    self.paused_seek_refresh_pending = True
-                    self.audio_output.setMuted(
-                        True
-                    )
-
-                    self.player.play()
-                    QCoreApplication.processEvents()
-
-                    self.player.pause()
-                    self.update_native_preview_audio_mute()
-                    self.paused_seek_refresh_pending = False
+                self._apply_player_seek(target_position)
 
         self.timeline.set_selected_suggestion(
             None

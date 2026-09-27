@@ -302,6 +302,7 @@ class BatchClipsMixin:
         row.setSpacing(8)
 
         self.batch_clips_spinbox = QSpinBox()
+        self.batch_clips_spinbox.setObjectName("CompactSpinBox")
         self.batch_clips_spinbox.setRange(launcher.MIN_CLIPS, launcher.MAX_CLIPS)
         self.batch_clips_spinbox.setValue(launcher.MAX_CLIPS)
         self.batch_clips_spinbox.setToolTip("How many finished Shorts to make (1-10).")

@@ -629,7 +629,7 @@ class TranscriptMixin:
         ):
             return
 
-        self.player.setPosition(
+        self.seek_video(
             position
         )
 
