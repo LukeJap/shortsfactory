@@ -1,0 +1,14 @@
+{
+  "name": "default",
+  "created": "2026-09-22",
+  "fx_intensity": 100,
+  "visual_fx_strength": 50,
+  "auto_cut_aggression": 50,
+  "sfx_mode": "auto",
+  "emoji_enabled": true,
+  "min_emoji_events": 3,
+  "standard_video_speed": 1.0,
+  "standard_audio_pitch_semitones": 0.0,
+  "music": null,
+  "caption_position_y": null
+}

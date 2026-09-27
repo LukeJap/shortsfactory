@@ -28,6 +28,10 @@ output/
 videos/
 Orpheus-FastAPI/
 
+# Phase A batch pipeline output (tools/batch_shorts.py) -- finished MP4s,
+# per-clip metadata and logs, regenerable from a source video + transcript.
+batches/
+
 # Recovery/decompiler files
 .tmp_pycdc_rapid/
 .tmp_pycdc_rapid.zip

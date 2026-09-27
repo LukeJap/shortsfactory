@@ -162,17 +162,54 @@ GUI/media run. Regression sources: `input/s17e9a duct tape dystopia.mp4` (recap)
   8 distinct scores, seed-stable (mean delta 0.5), 9/10 deciles covered, ~2 min
   end to end. The briefs `BRIEF_clip_discovery*.md` record why each choice was
   made; `tools/compare_rank_seeds.py` is the regression check.
-- Recap: stale narration in editor — **done** (tasks 11-13, live test passed
-  2026-09-22: edit script, re-validate, regenerate, hear the change without
-  restarting). TTS expression tags in captions — task 16 landed, GUI re-render
-  pending.
-  Source-caption remapping — **verified already correct** 2026-09-22: all 310
-  cues in the duct-tape render land inside their own segment window once
-  `playback_speed` is applied. Do not re-open without new evidence; note that
-  caption cues are in *final* (speed-adjusted) time while `recap_sequence.json`
-  durations are *pre-speed*, so any check must divide by `playback_speed` first.
-  Still open: dropped narration words, SFX/emoji lane population, live music
-  preview parity, narrator voice selector.
+- Recap correctness: **the original handoff's stabilization list is cleared.**
+  Triaged against the live duct-tape artifacts on 2026-09-22 — re-verify before
+  re-opening any of these, and record new evidence if one comes back:
+  - stale narration in editor — fixed (tasks 11-13), live test passed.
+  - TTS expression tags in captions — fixed (task 16): 0 of 307 cues carry a tag,
+    cue count 310 -> 307 (exactly the three tag-only cues), Orpheus did not
+    re-synthesize.
+  - source-caption remapping — already correct: all 310 cues land inside their
+    own segment window. **Caption cues are in *final* (speed-adjusted) time while
+    `recap_sequence.json` durations are *pre-speed*** — any check must divide by
+    `playback_speed` first, or it reports a false failure.
+  - dropped narration words — does not reproduce: all 155 script words across
+    N_001..N_007 appear in the aligned audio, including "refuses" (the handoff's
+    §23 example).
+  - SFX / emoji lane population — does not reproduce: the editor plan holds
+    7 VOICEOVER, 6 SFX, 4 RECAP_VISUAL_FX, 4 RECAP_MOTION, 3 EMOJI, all active.
+
+  Still genuinely open: **live music preview parity** (§29 — untested, not
+  disproven; the current editor plan contains no MUSIC clips at all, so music has
+  never been exercised on a Recap), and the **narrator voice selector** (§20 —
+  a feature, never built).
+
+- **Phase A batch pipeline: done and verified** (2026-09-23). `tools/batch_shorts.py`
+  takes one episode + its transcript + `profiles/default.json` and produces N
+  finished Shorts with metadata, logs and a `batch.json` summary, no GUI.
+  Verified on farmers market feud: 10/10 rendered in 14.5 min, 59-128s per clip
+  (~2.9x realtime), 0 of 20 titles/hooks quoting the transcript.
+  - `render.py --source --start --end` runs STEPs 1-11 headlessly; the batch
+    runner drives it exactly as the GUI does.
+  - `output/render_settings.json` is the editing profile. The runner writes it
+    from `profiles/*.json` before each render and records a profile hash on every
+    clip, so any finished Short traces back to its exact settings.
+  - It must also write `source_video` / `selection_start` / `selection_end` into
+    `render_settings.json`, or `render.py` STEP 2 silently re-transcribes the
+    whole episode per clip instead of slicing the cache. Check a clip log for
+    `STEP 2: Preparing selected transcript from imported source cache`.
+  - Clips render **strictly sequentially** — `pipeline_paths.py` pins every
+    intermediate to a fixed global path, so two at once would destroy each
+    other's plans. Do not parallelize without an output-dir override.
+  - Episode-level transcription is still GUI-only; the runner requires
+    `--transcript`. A `tools/transcribe.py` wrapper is the obvious next gap.
+
+- Next on the automation roadmap (`docs/ROADMAP_automation.md`): Phase B
+  (description + pinned comment per clip), Phase C (uploader), Phase D (watch
+  folder). **Apply for the YouTube API compliance audit before starting C** —
+  unaudited projects can only ever upload private videos, and approval takes
+  time.
+
 - **Editor performance degrades within a long session** — playback gets laggy
   and drops frames after generating several clips or running many previews.
   Unmeasured as of 2026-09-21. Handoff §31 flagged the same class of problem.
