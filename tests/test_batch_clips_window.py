@@ -210,3 +210,12 @@ def test_everything_else_refuses_to_start_while_a_batch_runs(window, tmp_path, m
     # No launcher got as far as logging its own start line (find_best_clips
     # writes "Finding strong Short candidates..." before anything else).
     assert "Finding strong Short candidates" not in window.render_log.toPlainText()
+
+
+def test_fewer_shorts_than_asked_for_is_explained(window, tmp_path):
+    dialog = batch_clips.BatchClipsDialog(window, 10, tmp_path)
+    result = {"status": "completed", "ok": 8, "failed": 0, "total": 8, "out_dir": str(tmp_path)}
+    dialog.show_result(result)
+    assert "only had 8 good moments" in dialog.status_label.text()
+    dialog.show_result({**result, "ok": 10, "total": 10})
+    assert "only had" not in dialog.status_label.text()

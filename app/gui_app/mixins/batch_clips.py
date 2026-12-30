@@ -200,6 +200,7 @@ class BatchClipsDialog(QDialog):
         self.setModal(True)
         self.setMinimumSize(640, 420)
         self._out_dir = out_dir
+        self._asked_for = count
         self._running = True
 
         layout = QVBoxLayout(self)
@@ -256,7 +257,14 @@ class BatchClipsDialog(QDialog):
             text = f"{counted(result['ok'], 'Short')} finished"
             if result["failed"]:
                 text += f", {result['failed']} failed"
-            text += f".\n{result['out_dir']}"
+            text += "."
+            if 0 < result["total"] < self._asked_for:
+                text += (
+                    f" This episode only had {result['total']} good moments that don't "
+                    "overlap." if result["total"] > 1
+                    else " This episode only had one good moment."
+                )
+            text += f"\n{result['out_dir']}"
         elif status == "cancelled":
             text = (
                 f"Stopped. {counted(result['ok'], 'Short')} finished before that."
