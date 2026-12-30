@@ -23,6 +23,7 @@ import sys
 import urllib.request
 from pathlib import Path
 from typing import Any
+from pipeline_paths import WORK_DIR
 
 try:
     from .canvas_config import OUTPUT_HEIGHT as CANVAS_HEIGHT, OUTPUT_WIDTH as CANVAS_WIDTH
@@ -49,15 +50,13 @@ ROOT = Path(__file__).resolve().parent.parent
 EMOJI_DIR = ROOT / "assets" / "emoji"
 
 INPUT_PATH = (
-    ROOT
-    / "output"
+    WORK_DIR
     / "rendered"
     / "short1_captioned.mp4"
 )
 
 OUTPUT_PATH = (
-    ROOT
-    / "output"
+    WORK_DIR
     / "rendered"
     / "short1_final.mp4"
 )
@@ -76,7 +75,8 @@ def subtitle_filter_path(path: Path) -> str:
         path = path.resolve().relative_to(ROOT.resolve())
     except (OSError, ValueError):
         pass
-    return str(path).replace("\\", "/")
+    # A drive letter's colon has to survive two rounds of ffmpeg unescaping.
+    return str(path).replace("\\", "/").replace(":", r"\\:")
 
 
 # Simple emoji style.

@@ -56,6 +56,8 @@ from .resize_geometry import (
     format_scale_readout,
     uniform_scale_ratio,
 )
+from pipeline_paths import WORK_DIR
+from safe_io import write_text_atomic
 
 
 EMOJI_PLANNER_SCRIPT = ROOT / "app" / "emoji_planner.py"
@@ -132,7 +134,7 @@ class EmojiPreviewMixin:
         if not EMOJI_PLANNER_SCRIPT.exists():
             return
 
-        transcript_path = ROOT / "output" / "subtitles.json"
+        transcript_path = WORK_DIR / "subtitles.json"
         if not transcript_path.exists():
             return
 
@@ -194,10 +196,7 @@ class EmojiPreviewMixin:
         EMOJI_EVENTS_PATH.parent.mkdir(parents=True, exist_ok=True)
 
         try:
-            EMOJI_EVENTS_PATH.write_text(
-                json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
+            write_text_atomic(EMOJI_EVENTS_PATH, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
         except OSError as exc:
             if hasattr(self, "render_log"):
                 self.render_log.append(

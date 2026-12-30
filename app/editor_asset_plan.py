@@ -7,9 +7,9 @@ this boundary so pre-removal plan files remain safe to open.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
+from safe_io import read_json_recovering, write_json_atomic
 
 try:
     from .pipeline_paths import EDITOR_ASSET_PLAN_PATH as PLAN_PATH
@@ -39,19 +39,7 @@ def read_json(
     path: Path,
 ) -> dict[str, Any]:
 
-    try:
-        data = json.loads(
-            path.read_text(
-                encoding="utf-8",
-            )
-        )
-    except (
-        OSError,
-        json.JSONDecodeError,
-    ):
-        return {}
-
-    return data if isinstance(data, dict) else {}
+    return read_json_recovering(path)
 
 
 def default_plan() -> dict[str, Any]:
@@ -204,19 +192,8 @@ def save_editor_asset_plan(
         if _is_supported_clip(clip)
     ]
 
-    path.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-    path.write_text(
-        json.dumps(
-            payload,
-            indent=2,
-            ensure_ascii=False,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
+    # Not durable: this runs on every mouse move while a clip is trimmed.
+    write_json_atomic(path, payload, keep_backup=True, durable=False)
 
 
 def clips_of_kind(

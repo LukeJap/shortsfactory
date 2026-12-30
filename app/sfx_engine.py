@@ -24,6 +24,8 @@ import sys
 import argparse
 from pathlib import Path
 from typing import Any
+from pipeline_paths import WORK_DIR
+from safe_io import write_text_atomic
 
 try:
     from .editor_asset_plan import (
@@ -95,7 +97,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 
-OUTPUT_DIR = ROOT / "output"
+OUTPUT_DIR = WORK_DIR
 RENDERED_DIR = OUTPUT_DIR / "rendered"
 VIDEO_PATH = RENDERED_DIR / "short1_captioned.mp4"
 TEMP_VIDEO_PATH = RENDERED_DIR / "short1_sfx_tmp.mp4"
@@ -565,14 +567,14 @@ def write_plan(
         parents=True,
         exist_ok=True,
     )
-    SFX_PLAN_PATH.write_text(
+    write_text_atomic(
+        SFX_PLAN_PATH,
         json.dumps(
             plan,
             indent=2,
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )
 
 

@@ -71,6 +71,7 @@ from pipeline_paths import RECAP_SEQUENCE_PATH
 from recap_media.dialogue_boundaries import resolve_source_audio_boundary
 from recap_media.expression_tags import tts_text_for_segment
 from recap_media.loader import RecapInputError
+from safe_io import write_text_atomic
 
 SEQUENCE_SCHEMA_VERSION = 1
 
@@ -1582,7 +1583,7 @@ def write_recap_sequence(
 ) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(sequence, indent=2), encoding="utf-8")
+    write_text_atomic(path, json.dumps(sequence, indent=2))
 
 
 def load_recap_sequence(path: Path = RECAP_SEQUENCE_PATH) -> dict[str, Any]:

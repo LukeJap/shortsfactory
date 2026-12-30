@@ -22,13 +22,14 @@ from PySide6.QtCore import QProcess, QUrl
 from PySide6.QtGui import QDesktopServices
 
 from ..constants import ROOT
+from pipeline_paths import WORK_DIR
 
 try:
     from render_archive import archive_final_video
 except ImportError:
     from ...render_archive import archive_final_video
 
-RENDER_LOG_FILE_PATH = ROOT / "output" / "render_log.txt"
+RENDER_LOG_FILE_PATH = WORK_DIR / "render_log.txt"
 
 # Every ffmpeg invocation prints this same fixed, zero-information banner
 # (version, build config, library versions) before doing anything useful.
@@ -601,8 +602,7 @@ class RenderPipelineMixin:
     def finish_short_success(self):
 
         current_final_video = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "rendered"
             / "short1_captioned.mp4"
         )
@@ -662,8 +662,7 @@ class RenderPipelineMixin:
         """Archive a legacy fixed-path final before the next render replaces it."""
 
         current_final_video = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "rendered"
             / "short1_captioned.mp4"
         )

@@ -18,6 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from pipeline_paths import WORK_DIR
+from safe_io import write_text_atomic
 
 try:
     from .visual_emphasis import (
@@ -55,15 +57,13 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 
 BASE_VIDEO = (
-    ROOT
-    / "output"
+    WORK_DIR
     / "rendered"
     / "short1_base.mp4"
 )
 
 TIGHT_VIDEO = (
-    ROOT
-    / "output"
+    WORK_DIR
     / "rendered"
     / "short1_tight.mp4"
 )
@@ -1362,14 +1362,14 @@ def write_combined_plan(
         exist_ok=True,
     )
 
-    COMBINED_PLAN.write_text(
+    write_text_atomic(
+        COMBINED_PLAN,
         json.dumps(
             payload,
             indent=2,
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )
 
 

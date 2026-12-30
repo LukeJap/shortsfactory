@@ -14,11 +14,16 @@ alone.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-OUTPUT_DIR = ROOT / "output"
+# Everything the app writes lives under this one folder. Tests and trial renders
+# point SHORTSFACTORY_OUTPUT_DIR somewhere else, so they can never overwrite the
+# real edits in output/ (the test suite used to do exactly that).
+WORK_DIR = Path(os.environ.get("SHORTSFACTORY_OUTPUT_DIR") or ROOT / "output").resolve()
+OUTPUT_DIR = WORK_DIR
 
 SUBTITLES_PATH = OUTPUT_DIR / "subtitles.json"
 SHORT_PLAN_PATH = OUTPUT_DIR / "short_plan.json"

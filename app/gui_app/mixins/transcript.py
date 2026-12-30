@@ -22,6 +22,8 @@ from transcript_corrections_store import (
     load_episode_corrections,
     save_episode_corrections,
 )
+from pipeline_paths import WORK_DIR
+from safe_io import write_text_atomic
 
 
 class TranscriptMixin:
@@ -59,8 +61,7 @@ class TranscriptMixin:
     def cached_transcript_ready_for_current_source(self) -> bool:
 
         transcript_path = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "subtitles.json"
         )
         if not transcript_path.exists():
@@ -302,8 +303,7 @@ class TranscriptMixin:
     def load_source_transcript(self):
 
         transcript_path = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "subtitles.json"
         )
 
@@ -865,8 +865,7 @@ class TranscriptMixin:
         ] = []
 
         scene_plan = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "scene_plan.json"
         )
 
@@ -917,8 +916,7 @@ class TranscriptMixin:
                     )
 
         motion_plan = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "smart_motion_plan.json"
         )
 
@@ -998,8 +996,7 @@ class TranscriptMixin:
                     )
 
         visual_fx_plan = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "visual_fx_plan.json"
         )
 
@@ -1086,8 +1083,7 @@ class TranscriptMixin:
                         )
 
         visual_edit_plan = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "visual_edit_plan.json"
         )
 
@@ -1211,8 +1207,7 @@ class TranscriptMixin:
     def save_transcript_corrections(self):
 
         output_path = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "transcript_corrections.json"
         )
 
@@ -1293,14 +1288,14 @@ class TranscriptMixin:
         }
 
         try:
-            output_path.write_text(
+            write_text_atomic(
+                output_path,
                 json.dumps(
                     payload,
                     indent=2,
                     ensure_ascii=False,
                 )
                 + "\n",
-                encoding="utf-8",
             )
         except OSError:
             pass
@@ -1388,9 +1383,12 @@ class TranscriptMixin:
 
     def save_manual_edit_plan(self):
 
+        if hasattr(self, "record_edit_history"):
+            self.record_edit_history()
+            self.mark_project_changed()
+
         output_path = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "manual_edit_plan.json"
         )
 
@@ -1455,13 +1453,13 @@ class TranscriptMixin:
 
         try:
 
-            output_path.write_text(
+            write_text_atomic(
+                output_path,
                 json.dumps(
                     payload,
                     indent=2,
                     ensure_ascii=False,
                 ) + "\n",
-                encoding="utf-8",
             )
 
         except OSError:

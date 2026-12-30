@@ -5,13 +5,15 @@ from render import (
     CAPTION_SAFE_MARGIN_RIGHT,
     OUTPUT_HEIGHT,
     OUTPUT_WIDTH,
+    ROOT,
     clamp_caption_drag_position,
     caption_filter_fragment,
 )
 
 
 def test_caption_filter_fragment_matches_final_caption_style():
-    assert caption_filter_fragment() == (
+    # Named explicitly: the tests' own working folder is outside the project.
+    assert caption_filter_fragment(ROOT / "output" / "captions.ass") == (
         "subtitles=output/captions.ass:"
         f"force_style='Alignment=2,MarginL={CAPTION_SAFE_MARGIN_LEFT},"
         f"MarginR={CAPTION_SAFE_MARGIN_RIGHT},MarginV=600'"

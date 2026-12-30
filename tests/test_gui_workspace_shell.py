@@ -416,13 +416,19 @@ def test_foreground_preview_restore_keeps_persistent_title_above_decoded_frame()
 
         composition = window.program_monitor_composition
         title = window.persistent_title_preview_label
-        title_point = title.geometry().center()
+        frame = composition.foreground_preview
 
-        composition.foreground_preview.raise_()
-        assert composition.childAt(title_point) is composition.foreground_preview
+        def title_is_above_frame():
+            # childAt() skips the frame, which lets mouse clicks through, so
+            # compare the painting order itself: later children are on top.
+            layers = composition.children()
+            return layers.index(title) > layers.index(frame)
+
+        frame.raise_()
+        assert not title_is_above_frame()
 
         composition.overlay_stack_invalidated.emit()
-        assert composition.childAt(title_point) is title
+        assert title_is_above_frame()
     finally:
         _close(app, window)
 

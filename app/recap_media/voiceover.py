@@ -38,6 +38,7 @@ from recap_media.orpheus_provider import (
     OrpheusError,
     OrpheusProvider,
 )
+from safe_io import write_text_atomic
 
 VOICEOVER_DIR = RECAP_DIR / "voiceover"
 MANIFEST_PATH = VOICEOVER_DIR / "voiceover_manifest.json"
@@ -141,7 +142,7 @@ def _load_manifest(path: Path) -> dict[str, Any]:
 def _save_manifest(manifest: dict[str, Any], path: Path) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    write_text_atomic(path, json.dumps(manifest, indent=2))
 
 
 def _wav_duration_seconds(path: Path) -> float:

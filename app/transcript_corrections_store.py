@@ -20,6 +20,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from safe_io import write_text_atomic
 
 try:
     from .pipeline_paths import OUTPUT_DIR
@@ -124,9 +125,7 @@ def save_episode_corrections(
             "correction_count": len(entries),
             "corrections": entries,
         }
-        path.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
+        write_text_atomic(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     except OSError:
         return None
     return path

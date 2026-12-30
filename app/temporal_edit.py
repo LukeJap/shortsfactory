@@ -20,6 +20,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from pipeline_paths import WORK_DIR
+from safe_io import write_text_atomic
 
 try:
     from .visual_emphasis import (
@@ -58,8 +60,8 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 
-VIDEO_PATH = ROOT / "output" / "rendered" / "short1_tight.mp4"
-TEMP_PATH = ROOT / "output" / "rendered" / "short1_temporal_tmp.mp4"
+VIDEO_PATH = WORK_DIR / "rendered" / "short1_tight.mp4"
+TEMP_PATH = WORK_DIR / "rendered" / "short1_temporal_tmp.mp4"
 
 MIN_SOURCE_SEGMENT_SECONDS = 0.045
 MIN_EVENT_SPACING_SECONDS = 1.15
@@ -80,10 +82,7 @@ def load_json(path: Path) -> dict[str, Any]:
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    write_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 def as_float(value: Any, fallback: float = 0.0) -> float:

@@ -29,12 +29,13 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from pipeline_paths import WORK_DIR
 
 ROOT = Path(__file__).resolve().parent.parent
 
 BATCH_SCRIPT = ROOT / "tools" / "batch_shorts.py"
 BATCH_PROFILE = ROOT / "profiles" / "signature.json"
-OUTPUT_DIR = ROOT / "output"
+OUTPUT_DIR = WORK_DIR
 
 # Keep in step with tools/batch_shorts.py RUN_SUBDIR (its layout: MP4s in the
 # batch folder, everything else here).

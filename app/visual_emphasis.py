@@ -17,6 +17,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from safe_io import write_text_atomic
 
 try:
     from .canvas_config import OUTPUT_HEIGHT, OUTPUT_WIDTH
@@ -559,14 +560,14 @@ def write_render_settings(
         exist_ok=True,
     )
 
-    RENDER_SETTINGS_PATH.write_text(
+    write_text_atomic(
+        RENDER_SETTINGS_PATH,
         json.dumps(
             payload,
             indent=2,
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )
 
 
@@ -1782,12 +1783,12 @@ def write_visual_edit_plan(
         exist_ok=True,
     )
 
-    VISUAL_EDIT_PLAN_PATH.write_text(
+    write_text_atomic(
+        VISUAL_EDIT_PLAN_PATH,
         json.dumps(
             plan,
             indent=2,
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )

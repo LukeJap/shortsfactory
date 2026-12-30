@@ -56,6 +56,16 @@ class PersistentTitleMixin:
     def persistent_video_title_changed(self, value: str):
         if not hasattr(self, "editor_asset_plan"):
             return
+        if (
+            hasattr(self, "project_applies")
+            and self.project_applies()
+            and not self.editor_asset_context_matches_current_selection()
+        ):
+            # Typed for the clip on screen, not for the last one edited.
+            self.persistent_title_input.blockSignals(True)
+            self.ensure_current_editor_asset_context(clear_on_change=True)
+            self.persistent_title_input.setText(value)
+            self.persistent_title_input.blockSignals(False)
         set_persistent_title_on_plan(self.editor_asset_plan, value)
         self.save_editor_asset_plan_state()
         if hasattr(self, "sync_persistent_title_to_active_recap_plan"):

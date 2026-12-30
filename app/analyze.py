@@ -34,6 +34,8 @@ from caption_term_guard import (
     record_guarded_term_incident,
 )
 from ollama_config import OLLAMA_HOST as DEFAULT_OLLAMA_HOST
+from pipeline_paths import WORK_DIR
+from safe_io import write_text_atomic
 
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
@@ -463,8 +465,8 @@ def transcript_search_dirs(root: Path) -> list[Path]:
         root / "input",
         root,
         root / "data",
-        root / "output",
-        root / "output" / "transcripts",
+        WORK_DIR,
+        WORK_DIR / "transcripts",
     ]
     return [path for path in possible_dirs if path.exists()]
 
@@ -3896,12 +3898,9 @@ def normalize_analysis(
 
 
 def write_analysis(root: Path, analysis: dict[str, Any]) -> Path:
-    output_path = root / "output" / "analysis.json"
+    output_path = WORK_DIR / "analysis.json"
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(
-        json.dumps(analysis, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    write_text_atomic(output_path, json.dumps(analysis, indent=2, ensure_ascii=False) + "\n")
     return output_path
 
 

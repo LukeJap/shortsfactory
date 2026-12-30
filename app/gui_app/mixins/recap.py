@@ -130,6 +130,7 @@ from recap_media.voiceover import (
     synthesize_segments,
     wav_path_for_segment,
 )
+from safe_io import write_text_atomic
 
 
 RECAP_EDITOR_BASE_SCHEMA_VERSION = 3
@@ -628,7 +629,7 @@ class RecapMixin:
 
     def _persist_recap_script(self, script: dict, context: RecapArtifactContext):
         context.recap_script_path.parent.mkdir(parents=True, exist_ok=True)
-        context.recap_script_path.write_text(json.dumps(script, indent=2), encoding="utf-8")
+        write_text_atomic(context.recap_script_path, json.dumps(script, indent=2))
 
     def _activate_valid_external_script(
         self,
@@ -702,7 +703,7 @@ class RecapMixin:
             self._show_recap_import_error(str(exc))
             return False
         context.pasted_script_path.parent.mkdir(parents=True, exist_ok=True)
-        context.pasted_script_path.write_text(text, encoding="utf-8")
+        write_text_atomic(context.pasted_script_path, text)
         return self.import_external_recap_script(context.pasted_script_path)
 
     def validate_active_recap_script(self) -> bool:
@@ -1007,7 +1008,8 @@ class RecapMixin:
             context.editor_base_recap_path,
             prior_preview_state,
         )
-        context.editor_base_metadata_path.write_text(
+        write_text_atomic(
+            context.editor_base_metadata_path,
             json.dumps(
                 {
                     "schema_version": RECAP_EDITOR_BASE_SCHEMA_VERSION,
@@ -1020,7 +1022,6 @@ class RecapMixin:
                 indent=2,
             )
             + "\n",
-            encoding="utf-8",
         )
         return context.editor_base_recap_path
 
@@ -1334,6 +1335,8 @@ class RecapMixin:
                     self.editor_asset_plan, "VOICEOVER", new_clips
                 )
                 self.save_editor_asset_plan_state()
+                if hasattr(self, "clear_edit_history"):
+                    self.clear_edit_history()
                 voiceover_clips = clips_of_kind(self.editor_asset_plan, "VOICEOVER")
                 active_voiceover_clips = [
                     clip
@@ -1442,10 +1445,7 @@ class RecapMixin:
                     narration_pitch_semitones=audio_settings["narration_pitch_semitones"],
                     source_pitch_semitones=audio_settings["source_pitch_semitones"],
                 )
-                context.editor_base_metadata_path.write_text(
-                    json.dumps(base_metadata, indent=2) + "\n",
-                    encoding="utf-8",
-                )
+                write_text_atomic(context.editor_base_metadata_path, json.dumps(base_metadata, indent=2) + "\n")
 
             final_render_kwargs = {
                 "captions_ass_path": context.narration_captions_ass_path,
@@ -1520,6 +1520,8 @@ class RecapMixin:
                 self.editor_asset_plan, "VOICEOVER", new_clips
             )
             self.save_editor_asset_plan_state()
+            if hasattr(self, "clear_edit_history"):
+                self.clear_edit_history()
             self.refresh_editor_asset_timeline()
             self.refresh_recap_voiceover_list()
 
@@ -1938,6 +1940,8 @@ class RecapMixin:
             self.editor_asset_plan, "VOICEOVER", new_clips
         )
         self.save_editor_asset_plan_state()
+        if hasattr(self, "clear_edit_history"):
+            self.clear_edit_history()
         self.refresh_editor_asset_timeline()
         self.refresh_recap_voiceover_list()
 

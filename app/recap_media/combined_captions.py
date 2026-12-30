@@ -16,6 +16,7 @@ from make_captions import (
     escape_ass_text,
 )
 from recap_media.caption_alignment import build_narration_captions_ass_content
+from safe_io import write_text_atomic
 
 
 RECAP_CAPTION_PLAN_SCHEMA_VERSION = 1
@@ -185,7 +186,7 @@ def build_combined_recap_caption_plan(
 
 def write_combined_recap_caption_plan(plan: dict[str, Any], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text_atomic(path, json.dumps(plan, indent=2, ensure_ascii=False) + "\n")
 
 
 def load_combined_recap_caption_plan(path: Path) -> dict[str, Any]:
@@ -226,4 +227,4 @@ def write_combined_recap_caption_ass(
             f"{position_tag}{escape_ass_text(str(cue.get('text', '')))}"
         )
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(header + "\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    write_text_atomic(path, header + "\n".join(lines) + ("\n" if lines else ""))

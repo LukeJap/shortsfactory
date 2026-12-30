@@ -56,6 +56,7 @@ from sfx_engine import (
 from .. import audio_debug
 from ..constants import ROOT
 from ..helpers import show_message
+from pipeline_paths import WORK_DIR
 
 SFX_DIR = ROOT / "assets" / "sfx"
 
@@ -104,6 +105,14 @@ class EditorAssetsMixin:
             return
 
         source_video, selection_start, selection_end = self.current_editor_asset_context()
+        if clear_on_change and not self.editor_asset_context_matches_current_selection():
+            # The clip being left is already in the project. Reopen this one's
+            # saved edits, or start it under an identity of its own.
+            starting_new_clip = not self.restore_clip_edits_for_selection()
+            if starting_new_clip:
+                self.editor_asset_plan.pop("edit_id", None)
+        else:
+            starting_new_clip = False
         self.editor_asset_plan = set_editor_plan_context(
             self.editor_asset_plan,
             source_video,
@@ -114,6 +123,9 @@ class EditorAssetsMixin:
         self.selected_sfx_clip_id = None
         self.selected_emoji_clip_id = None
         self.save_editor_asset_plan_state()
+        if starting_new_clip:
+            # Emptying the timeline for a new clip is not an edit to undo.
+            self.clear_edit_history()
         self.refresh_editor_asset_timeline()
 
 
@@ -149,6 +161,8 @@ class EditorAssetsMixin:
         if hasattr(self, "load_persistent_title_state"):
             self.load_persistent_title_state()
         self.refresh_editor_asset_timeline()
+        if hasattr(self, "remember_loaded_plan"):
+            self.remember_loaded_plan()
 
 
     def editor_asset_generation_context(self) -> tuple[Path, str, float, float, str]:
@@ -175,11 +189,14 @@ class EditorAssetsMixin:
             path = Path(recap_path)
             if path.exists():
                 return path
-        return ROOT / "output" / "subtitles.json"
+        return WORK_DIR / "subtitles.json"
 
 
     def save_editor_asset_plan_state(self):
 
+        if hasattr(self, "remember_current_clip"):
+            self.remember_current_clip()
+            self.record_edit_history()
         path = getattr(self, "recap_editor_asset_plan_path", None)
         if path:
             save_editor_asset_plan(self.editor_asset_plan, Path(path))
@@ -1702,7 +1719,7 @@ class EditorAssetsMixin:
             )
             return
 
-        sfx_plan_path = ROOT / "output" / "sfx_plan.json"
+        sfx_plan_path = WORK_DIR / "sfx_plan.json"
         event_count = 0
         try:
             payload = json.loads(

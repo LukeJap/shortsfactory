@@ -150,6 +150,7 @@ class PlaybackMixin:
             )
             return
 
+        self.save_project_now()
         self.cancel_paused_seek_refresh()
         self.stop_standard_pitch_preview()
         self.play_request_counter += 1
@@ -159,6 +160,7 @@ class PlaybackMixin:
         ):
             self.clear_recap_artifact_context()
         self.video_path = path
+        self.open_project(path)
         if hasattr(self, "_set_recap_episode_context"):
             self._set_recap_episode_context()
         composition = getattr(self, "program_monitor_composition", None)
@@ -256,7 +258,7 @@ class PlaybackMixin:
         self.ai_candidates = []
 
         self.source_transcript_segments = []
-        self.manual_cut_segments = set()
+        self.manual_cut_segments = self.project_manual_cuts()
         # Round 7, item 4: corrections belong to the episode, not the session.
         # Blanking them here (and saving the empty dict over the global file)
         # lost every correction the moment another episode was opened.
@@ -265,6 +267,7 @@ class PlaybackMixin:
         )
         self.save_manual_edit_plan()
         self.save_transcript_corrections()
+        self.clear_edit_history()
 
         self.reset_clip_cards()
 
@@ -617,6 +620,9 @@ class PlaybackMixin:
             )
 
             self.update_selection_label()
+
+        if duration > 0:
+            self.restore_project_view()
 
     def seek_video(
         self,
@@ -1119,6 +1125,8 @@ class PlaybackMixin:
         else:
             self.selected_sfx_clip_id = None
             self.selected_emoji_clip_id = None
+            if target_position is None:
+                self.restore_clip_edits_for_selection()
             self.refresh_editor_asset_timeline()
 
     def set_start(self):
@@ -1213,6 +1221,9 @@ class PlaybackMixin:
             self.refresh_editor_asset_timeline()
 
     def update_selection_label(self):
+
+        if hasattr(self, "mark_project_changed"):
+            self.mark_project_changed()
 
         duration_ms = max(
             0,

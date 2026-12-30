@@ -31,6 +31,7 @@ from canvas_config import OUTPUT_HEIGHT, OUTPUT_WIDTH
 from pipeline_paths import RECAP_PORTRAIT_PLAN_PATH
 from recap_media.loader import RecapInputError
 from render import content_rect_for_source, ffprobe_source_dimensions
+from safe_io import write_text_atomic
 
 PORTRAIT_PLAN_SCHEMA_VERSION = 2
 PILLARBOX_DETECTION_VERSION = 1
@@ -463,7 +464,7 @@ def write_portrait_framing_plan(
 ) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    write_text_atomic(path, json.dumps(plan, indent=2))
 
 
 def load_portrait_framing_plan(path: Path = RECAP_PORTRAIT_PLAN_PATH) -> dict[str, Any]:

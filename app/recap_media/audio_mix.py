@@ -28,6 +28,7 @@ from typing import Any
 
 from pipeline_paths import RECAP_AUDIO_DUCK_PLAN_PATH
 from recap_media.loader import RecapInputError
+from safe_io import write_text_atomic
 
 AUDIO_DUCK_PLAN_SCHEMA_VERSION = 1
 
@@ -299,7 +300,7 @@ def write_duck_plan(
 ) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    write_text_atomic(path, json.dumps(plan, indent=2))
 
 
 def load_duck_plan(path: Path = RECAP_AUDIO_DUCK_PLAN_PATH) -> dict[str, Any]:

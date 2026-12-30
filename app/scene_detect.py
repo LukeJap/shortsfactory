@@ -13,10 +13,12 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from pipeline_paths import WORK_DIR
+from safe_io import write_text_atomic
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_OUTPUT = ROOT / "output" / "scene_plan.json"
+DEFAULT_OUTPUT = WORK_DIR / "scene_plan.json"
 SCENE_THRESHOLD = 0.31
 MIN_SCENE_SECONDS = 0.65
 
@@ -170,10 +172,7 @@ def main() -> int:
     }
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    write_text_atomic(output, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 
     print("ShortsFactory scene detector", flush=True)
     print(f"Scene cuts detected: {len(cuts)}", flush=True)

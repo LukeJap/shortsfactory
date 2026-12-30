@@ -25,6 +25,7 @@ from ..helpers import (
     timestamp_to_seconds,
     transcript_excerpt,
 )
+from pipeline_paths import WORK_DIR
 
 
 class AIClipHunterMixin:
@@ -353,6 +354,7 @@ class AIClipHunterMixin:
         self.update_selection_label()
         self.selected_sfx_clip_id = None
         self.selected_emoji_clip_id = None
+        self.restore_clip_edits_for_selection()
         self.refresh_editor_asset_timeline()
 
         if hasattr(
@@ -562,8 +564,7 @@ class AIClipHunterMixin:
         )
 
         transcript_path = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "subtitles.json"
         )
 
@@ -617,8 +618,7 @@ class AIClipHunterMixin:
     def load_clip_suggestions(self):
 
         analysis_path = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "analysis.json"
         )
 
@@ -641,6 +641,22 @@ class AIClipHunterMixin:
         )
 
         self.load_source_transcript()
+        if getattr(self, "project", None) is not None:
+            self.project["analysis"] = analysis
+        self.show_clip_suggestions(analysis)
+        self.render_log.append(
+            ""
+        )
+        self.render_log.append(
+            f"✓ Found {len(self.ai_candidates)} clip candidates."
+        )
+        self.render_log.append(
+            "The highest-ranked range has been selected automatically. "
+            "Click any purple range to switch candidates."
+        )
+
+
+    def show_clip_suggestions(self, analysis: dict):
 
         candidates = analysis.get(
             "candidate_clips",
@@ -802,23 +818,11 @@ class AIClipHunterMixin:
         self.update_selection_label()
         self.selected_sfx_clip_id = None
         self.selected_emoji_clip_id = None
+        self.restore_clip_edits_for_selection()
         self.refresh_editor_asset_timeline()
 
         self.seek_video(
             best_start
-        )
-
-        self.render_log.append(
-            ""
-        )
-
-        self.render_log.append(
-            f"✓ Found {len(suggestions)} clip candidates."
-        )
-
-        self.render_log.append(
-            "The highest-ranked range has been selected automatically. "
-            "Click any purple range to switch candidates."
         )
 
 

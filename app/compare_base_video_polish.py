@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from pipeline_paths import WORK_DIR
 
 try:
     from .base_video_polish import polish_filters
@@ -23,7 +24,7 @@ except ImportError:
 
 
 ROOT = Path(__file__).resolve().parent.parent
-OUTPUT_DIR = ROOT / "output" / "polish_comparison"
+OUTPUT_DIR = WORK_DIR / "polish_comparison"
 FRAMES_DIR = OUTPUT_DIR / "frames"
 
 VARIANTS = (

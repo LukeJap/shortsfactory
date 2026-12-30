@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from pipeline_paths import WORK_DIR
 
 try:
     from .visual_emphasis import (
@@ -96,15 +97,13 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 
 VIDEO_PATH = (
-    ROOT
-    / "output"
+    WORK_DIR
     / "rendered"
     / "short1_tight.mp4"
 )
 
 TEMP_PATH = (
-    ROOT
-    / "output"
+    WORK_DIR
     / "rendered"
     / "short1_motion_fx_tmp.mp4"
 )

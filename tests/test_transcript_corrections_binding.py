@@ -207,7 +207,7 @@ def test_gui_mixin_loads_saves_and_keeps_original_text_across_a_source_load(tmp_
     from gui_app.mixins.transcript import TranscriptMixin
 
     monkeypatch.setattr(store, "CORRECTIONS_DIR", tmp_path / "store")
-    monkeypatch.setattr(transcript_module, "ROOT", tmp_path)
+    monkeypatch.setattr(transcript_module, "WORK_DIR", tmp_path / "output")
     feud = _episode(tmp_path, "feud.mp4")
     duct = _episode(tmp_path, "duct.mp4", 200)
 

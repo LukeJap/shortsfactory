@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from canvas_config import OUTPUT_HEIGHT, OUTPUT_WIDTH
+from safe_io import write_text_atomic
 
 
 PERSISTENT_TITLE_KEY = "persistent_title"
@@ -181,8 +182,5 @@ def write_persistent_title_ass(
         return None
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        persistent_title_ass(state, duration_seconds),
-        encoding="utf-8",
-    )
+    write_text_atomic(path, persistent_title_ass(state, duration_seconds))
     return path

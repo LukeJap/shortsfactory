@@ -42,6 +42,7 @@ from sfx_engine import (
 )
 from visual_emphasis import DEFAULT_ENERGY, normalize_energy
 from visual_fx import build_semantic_moments, expand_moments_to_events, motion_events_for_moments
+from safe_io import write_text_atomic
 
 
 RECAP_EFFECTS_SCHEMA_VERSION = 1
@@ -741,7 +742,7 @@ def sync_recap_effects_from_editor_plan(
         if clips:
             visual[field] = _events_from_editor_clips(editor_plan, kind)
     payload["visual_fx"] = visual
-    effects_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text_atomic(effects_path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 
 
 def write_recap_effects_plan(
@@ -810,7 +811,7 @@ def write_recap_effects_plan(
 
     payload["editor_asset_plan_path"] = str(editor_plan_path)
     effects_path.parent.mkdir(parents=True, exist_ok=True)
-    effects_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text_atomic(effects_path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     return payload
 
 

@@ -44,6 +44,7 @@ APP_DIR = ROOT / "app"
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
+from pipeline_paths import WORK_DIR  # noqa: E402
 from render import timestamp_to_seconds  # noqa: E402  (needs APP_DIR on sys.path first)
 from visual_emphasis import write_render_settings  # noqa: E402
 from editor_asset_plan import (  # noqa: E402
@@ -64,14 +65,14 @@ RUN_SUBDIR = "_run"
 
 ANALYZE_SCRIPT = APP_DIR / "analyze.py"
 RENDER_SCRIPT = APP_DIR / "render.py"
-ANALYSIS_PATH = ROOT / "output" / "analysis.json"
+ANALYSIS_PATH = WORK_DIR / "analysis.json"
 DEFAULT_PROFILE_PATH = ROOT / "profiles" / "default.json"
 
 # render.py always finishes a run at this fixed path (app/render.py's
 # CAPTION_OUTPUT_PATH) regardless of --source/--start/--end -- see
 # organize_rendered_output() (STEP 11), which leaves this one file in place
 # and archives every other intermediate into output/rendered/_components.
-RENDERED_OUTPUT_PATH = ROOT / "output" / "rendered" / "short1_captioned.mp4"
+RENDERED_OUTPUT_PATH = WORK_DIR / "rendered" / "short1_captioned.mp4"
 
 # The rubric sub-scores app/analyze.py attaches to each candidate clip
 # (analyze.py's RUBRIC_FIELDS).

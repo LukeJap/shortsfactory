@@ -16,6 +16,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from pipeline_paths import WORK_DIR
+from safe_io import write_text_atomic
 
 try:
     from .visual_emphasis import (
@@ -59,8 +61,8 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 
-VIDEO_PATH = ROOT / "output" / "rendered" / "short1_tight.mp4"
-TEMP_PATH = ROOT / "output" / "rendered" / "short1_fx_tmp.mp4"
+VIDEO_PATH = WORK_DIR / "rendered" / "short1_tight.mp4"
+TEMP_PATH = WORK_DIR / "rendered" / "short1_fx_tmp.mp4"
 
 def _default_font_candidates() -> list[Path]:
     """
@@ -2260,14 +2262,14 @@ def write_plan(
         exist_ok=True,
     )
 
-    VISUAL_FX_PLAN_PATH.write_text(
+    write_text_atomic(
+        VISUAL_FX_PLAN_PATH,
         json.dumps(
             plan,
             indent=2,
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )
 
 

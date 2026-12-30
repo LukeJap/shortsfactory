@@ -19,6 +19,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from pipeline_paths import WORK_DIR
+from safe_io import write_text_atomic
 
 try:
     from .visual_emphasis import (
@@ -106,7 +108,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 
-OUTPUT_DIR = ROOT / "output" / "rendered"
+OUTPUT_DIR = WORK_DIR / "rendered"
 
 COMPONENTS_DIR = OUTPUT_DIR / "_components"
 
@@ -122,7 +124,7 @@ CAPTION_OUTPUT_PATH = (
     OUTPUT_DIR / "short1_captioned.mp4"
 )
 
-PERSISTENT_TITLE_ASS_PATH = ROOT / "output" / "persistent_title.ass"
+PERSISTENT_TITLE_ASS_PATH = WORK_DIR / "persistent_title.ass"
 
 DEFAULT_SOURCE_VIDEO = (
     ROOT / "input" / "short1.mp4"
@@ -234,16 +236,23 @@ def content_band_y_px(render_settings: dict) -> tuple[float, float] | None:
     return (top_frac * OUTPUT_HEIGHT, bottom_frac * OUTPUT_HEIGHT)
 
 
+def path_for_command(path: Path) -> str:
+    """Relative to the project when it is inside it (every step runs from
+    there), otherwise in full -- the working folder can be moved."""
+    try:
+        return str(path.resolve().relative_to(ROOT.resolve()))
+    except (OSError, ValueError):
+        return str(path)
+
+
 def caption_filter_fragment(
     captions_path: Path = CAPTIONS_PATH,
 ) -> str:
     """Return the shared FFmpeg subtitles filter used by final rendering."""
-    try:
-        filter_path = captions_path.resolve().relative_to(ROOT.resolve())
-    except (OSError, ValueError):
-        filter_path = captions_path
-
-    normalized_path = str(filter_path).replace("\\", "/")
+    # A drive letter's colon has to survive two rounds of ffmpeg unescaping.
+    normalized_path = (
+        path_for_command(captions_path).replace("\\", "/").replace(":", r"\\:")
+    )
     return (
         f"subtitles={normalized_path}:"
         f"force_style='Alignment=2,MarginL={CAPTION_SAFE_MARGIN_LEFT},"
@@ -351,7 +360,8 @@ def write_semantic_fallback_plan(
         parents=True,
         exist_ok=True,
     )
-    SEMANTIC_PLAN_PATH.write_text(
+    write_text_atomic(
+        SEMANTIC_PLAN_PATH,
         json.dumps(
             {
                 "summary": "Semantic editing skipped for this render.",
@@ -366,7 +376,6 @@ def write_semantic_fallback_plan(
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )
 
 
@@ -1337,10 +1346,10 @@ def add_emoji_overlay(
         "--output",
         str(CAPTION_OUTPUT_PATH),
         "--captions",
-        str(CAPTIONS_PATH.relative_to(ROOT)),
+        path_for_command(CAPTIONS_PATH),
     ]
     if title_ass_path is not None:
-        command.extend(["--title", str(title_ass_path.relative_to(ROOT))])
+        command.extend(["--title", path_for_command(title_ass_path)])
     run_command(command)
 
 

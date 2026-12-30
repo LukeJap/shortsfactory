@@ -509,8 +509,10 @@ def test_filter_complex_uses_shared_fx_sfx_and_emoji_before_the_single_speed_pas
     assert "[recap_motion]" in filter_complex
     assert "[2:a:0]atrim=" in filter_complex
     assert "[3:v]format=rgba" in filter_complex
-    assert "[ov0]subtitles=" in filter_complex
-    assert filter_complex.index("[ov0]subtitles=") < filter_complex.index("setpts=PTS/1.500")
+    # Recap captions are already in final (sped-up) time, so they are burned
+    # once, after the speed pass, never before it.
+    assert "[ov0]setpts=PTS/1.500" in filter_complex
+    assert filter_complex.count("subtitles=") == 1
     assert filter_complex.index("setpts=PTS/1.500") < filter_complex.index(
         "[recap_playback_video]subtitles="
     )

@@ -80,5 +80,5 @@ def test_standard_export_passes_title_layer_without_any_preview_ui(monkeypatch):
 
     command = commands[0]
     assert "--title" in command
-    assert str(render.PERSISTENT_TITLE_ASS_PATH.relative_to(render.ROOT)) in command
+    assert render.path_for_command(render.PERSISTENT_TITLE_ASS_PATH) in command
     assert "YouTubeShortsMockOverlay" not in " ".join(command)

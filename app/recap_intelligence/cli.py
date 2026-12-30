@@ -17,6 +17,7 @@ from .pipeline import DEFAULT_OUTPUT_DIR, run_recap_pipeline
 from .source import SourceMismatchError, detect_scene_boundaries
 from .research import ResearchUnavailableError
 from .writer import RecapWriter
+from pipeline_paths import WORK_DIR
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -70,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         else None
     )
     if transcript is None:
-        candidate = ROOT / "output" / "subtitles.json"
+        candidate = WORK_DIR / "subtitles.json"
         if candidate.exists():
             transcript = candidate
 

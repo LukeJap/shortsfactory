@@ -35,10 +35,11 @@ from .source import (
     validate_story_grounding,
 )
 from .writer import RecapWriter, TemplateRecapWriter
+from pipeline_paths import WORK_DIR
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_OUTPUT_DIR = ROOT / "output" / "recap"
+DEFAULT_OUTPUT_DIR = WORK_DIR / "recap"
 
 
 def _default_identity_providers() -> list[IdentityProvider]:

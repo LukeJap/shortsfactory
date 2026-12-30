@@ -23,6 +23,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from pipeline_paths import WORK_DIR
+from safe_io import write_text_atomic
 
 # whisper (torch) is imported inside transcribe(): the cache-lookup helpers in
 # this module are also used by the GUI (round 7, item 5), which must not pay
@@ -43,15 +45,13 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 
 DEFAULT_VIDEO_PATH = (
-    ROOT
-    / "output"
+    WORK_DIR
     / "rendered"
     / "short1_base.mp4"
 )
 
 CACHE_DIR = (
-    ROOT
-    / "output"
+    WORK_DIR
     / "transcript_cache"
 )
 
@@ -787,14 +787,14 @@ def write_output(
         exist_ok=True,
     )
 
-    OUTPUT_PATH.write_text(
+    write_text_atomic(
+        OUTPUT_PATH,
         json.dumps(
             data,
             indent=2,
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )
 
 
@@ -1472,14 +1472,14 @@ def try_cache_hit(
                 candidate["model"],
             )
             try:
-                candidate["modern_path"].write_text(
+                write_text_atomic(
+                    candidate["modern_path"],
                     json.dumps(
                         cached,
                         indent=2,
                         ensure_ascii=False,
                     )
                     + "\n",
-                    encoding="utf-8",
                 )
                 print(
                     "Migrated legacy base transcript cache to the current quality-aware cache.",
@@ -1649,14 +1649,14 @@ def run_fresh_transcription(
 
         # Cache the complete source transcript. Selection slicing is
         # output-only so future selections can reuse the same Whisper result.
-        cache_path.write_text(
+        write_text_atomic(
+            cache_path,
             json.dumps(
                 output,
                 indent=2,
                 ensure_ascii=False,
             )
             + "\n",
-            encoding="utf-8",
         )
 
     except OSError as exc:

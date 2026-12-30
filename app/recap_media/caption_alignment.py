@@ -38,6 +38,7 @@ from recap_media.sequence import WORDS_PER_SECOND_ESTIMATE
 # out of scope for "caption timing." Normal subtitle generation is
 # completely untouched either way -- this only reads from that module.
 from make_captions import FONT_SIZE, WHITE, ass_time, escape_ass_text
+from safe_io import write_text_atomic
 
 NARRATION_CAPTIONS_SCHEMA_VERSION = 1
 
@@ -538,11 +539,11 @@ def write_narration_captions_ass_file(
 ) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    write_text_atomic(
+        path,
         build_narration_captions_ass_content(
             narration_captions, voiceover_clips, portrait_plan
         ),
-        encoding="utf-8",
     )
 
 
@@ -552,7 +553,7 @@ def write_narration_captions(
 ) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(captions, indent=2), encoding="utf-8")
+    write_text_atomic(path, json.dumps(captions, indent=2))
 
 
 def load_narration_captions(path: Path = RECAP_NARRATION_CAPTIONS_PATH) -> dict[str, Any]:

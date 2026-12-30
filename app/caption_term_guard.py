@@ -45,10 +45,11 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from pipeline_paths import WORK_DIR
 
 ROOT = Path(__file__).resolve().parent.parent
 TERMS_PATH = ROOT / "app" / "caption_guard_terms.json"
-INCIDENT_LOG_PATH = ROOT / "output" / "caption_guard_incident.txt"
+INCIDENT_LOG_PATH = WORK_DIR / "caption_guard_incident.txt"
 
 _WORD_RE = re.compile(r"[^a-z0-9' ]+")
 

@@ -11,6 +11,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
+from safe_io import write_text_atomic
 
 try:
     from .pipeline_paths import (
@@ -641,14 +642,14 @@ def main() -> int:
         "user_corrections_applied"
     ] = applied
 
-    SUBTITLES_PATH.write_text(
+    write_text_atomic(
+        SUBTITLES_PATH,
         json.dumps(
             subtitles,
             indent=2,
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )
 
     print(

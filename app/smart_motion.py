@@ -17,6 +17,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from pipeline_paths import WORK_DIR
+from safe_io import write_text_atomic
 
 try:
     from .visual_emphasis import (
@@ -66,15 +68,13 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 
 VIDEO_PATH = (
-    ROOT
-    / "output"
+    WORK_DIR
     / "rendered"
     / "short1_tight.mp4"
 )
 
 TEMP_PATH = (
-    ROOT
-    / "output"
+    WORK_DIR
     / "rendered"
     / "short1_motion_tmp.mp4"
 )
@@ -1578,14 +1578,14 @@ def write_motion_plan(
         exist_ok=True,
     )
 
-    PLAN_PATH.write_text(
+    write_text_atomic(
+        PLAN_PATH,
         json.dumps(
             plan,
             indent=2,
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )
 
 

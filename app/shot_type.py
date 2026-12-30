@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from statistics import median
 from typing import Any
+from safe_io import write_text_atomic
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -392,14 +393,14 @@ def main() -> int:
         exist_ok=True,
     )
 
-    output_path.write_text(
+    write_text_atomic(
+        output_path,
         json.dumps(
             payload,
             indent=2,
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )
 
     print(f"Shot types classified: {len(shots)}", flush=True)

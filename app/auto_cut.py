@@ -24,6 +24,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from pipeline_paths import WORK_DIR
 
 try:
     from .visual_emphasis import (
@@ -53,8 +54,8 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 
-INPUT_VIDEO = ROOT / "output" / "rendered" / "short1_base.mp4"
-OUTPUT_VIDEO = ROOT / "output" / "rendered" / "short1_tight.mp4"
+INPUT_VIDEO = WORK_DIR / "rendered" / "short1_base.mp4"
+OUTPUT_VIDEO = WORK_DIR / "rendered" / "short1_tight.mp4"
 
 
 # ============================================================

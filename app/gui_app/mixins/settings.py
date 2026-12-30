@@ -414,6 +414,9 @@ class SettingsMixin:
         if caption_scale is not None:
             payload["caption_scale"] = caption_scale
 
+        if hasattr(self, "mark_project_changed"):
+            self.mark_project_changed()
+
         try:
 
             write_render_settings(

@@ -16,6 +16,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from safe_io import write_text_atomic
 
 try:
     from .make_captions import (
@@ -401,7 +402,8 @@ def main() -> int:
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(
+    write_text_atomic(
+        output_path,
         json.dumps(
             {
                 "version": 1,
@@ -414,7 +416,6 @@ def main() -> int:
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )
 
     print(f"Emoji preview events: {len(events)}", flush=True)

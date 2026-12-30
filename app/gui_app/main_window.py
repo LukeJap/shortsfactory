@@ -89,6 +89,7 @@ from .settings_keys import (
     TRANSCRIPTION_QUALITY,
     VISUAL_FX_STRENGTH,
 )
+from . import diagnostics
 from .style import STYLESHEET
 from .timeline_widget import SuggestionSlider
 from .standard_pitch_preview import StandardPitchPreview
@@ -115,7 +116,9 @@ from .mixins.emoji_preview import EmojiPreviewMixin
 from .mixins.music import MusicMixin
 from .mixins.playback import PlaybackMixin
 from .mixins.persistent_title import PersistentTitleMixin
+from .mixins.project import ProjectMixin
 from .mixins.recap import RecapMixin
+from .mixins.reliability import ReliabilityMixin
 from .mixins.render_pipeline import RenderPipelineMixin
 from .mixins.settings import SettingsMixin
 from .mixins.transcript import TranscriptMixin
@@ -135,6 +138,8 @@ class ShortsFactoryWindow(
     EmojiPreviewMixin,
     CaptionPreviewMixin,
     RecapMixin,
+    ProjectMixin,
+    ReliabilityMixin,
 ):
 
     def __init__(self):
@@ -744,6 +749,9 @@ class ShortsFactoryWindow(
             0,
             self.restore_layout_settings,
         )
+        self.init_project_state()
+        self.init_project_shortcuts()
+        self.init_reliability()
         self.load_editor_asset_plan_state()
         self.global_progress_timer.start()
         self.update_global_progress()
@@ -3097,6 +3105,7 @@ class ShortsFactoryWindow(
     ):
 
         self.shutdown_batch_clips()
+        self.save_project_now()
         self.save_layout_settings()
         super().closeEvent(
             event
@@ -3113,6 +3122,8 @@ class ShortsFactoryWindow(
 
 def main() -> int:
 
+    diagnostics.install()
+
     app = QApplication(
         sys.argv
     )
@@ -3120,6 +3131,7 @@ def main() -> int:
     window = ShortsFactoryWindow()
 
     window.show()
+    QTimer.singleShot(0, window.reopen_last_session)
 
     return app.exec()
 

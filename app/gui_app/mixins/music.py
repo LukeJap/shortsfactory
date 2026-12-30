@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QFileDialog
 from music_overlay import music_gain_at_time, normalized_music_gain
 
 from ..constants import ROOT
+from pipeline_paths import WORK_DIR
 
 
 def music_picker_start_directory() -> Path:
@@ -152,9 +153,12 @@ class MusicMixin:
         if not filename:
             return
 
-        self.music_path = Path(
-            filename
-        )
+        self.set_music_path(Path(filename))
+
+
+    def set_music_path(self, path: Path):
+
+        self.music_path = path
 
         self.music_label.setText(
             self.music_path.name
@@ -169,6 +173,7 @@ class MusicMixin:
         )
 
         self.configure_music_preview()
+        self.mark_project_changed()
 
 
     def clear_music(self):
@@ -188,6 +193,7 @@ class MusicMixin:
         )
 
         self.configure_music_preview()
+        self.mark_project_changed()
 
 
     def music_volume_changed(
@@ -202,6 +208,8 @@ class MusicMixin:
         )
 
         self.update_music_preview_volume()
+        if hasattr(self, "mark_project_changed"):
+            self.mark_project_changed()
 
 
     def append_music_log(
@@ -275,8 +283,7 @@ class MusicMixin:
             return
 
         final_video = (
-            ROOT
-            / "output"
+            WORK_DIR
             / "rendered"
             / "short1_captioned.mp4"
         )
