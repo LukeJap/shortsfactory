@@ -5,10 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics
-from PySide6.QtWidgets import QGraphicsDropShadowEffect, QInputDialog, QLabel
+from PySide6.QtWidgets import QInputDialog, QLabel
 
+from canvas_config import OUTPUT_WIDTH
 from persistent_title import (
+    TITLE_FONT_SIZE,
     persistent_title_from_plan,
     persistent_title_state_from_plan,
     set_persistent_title_on_plan,
@@ -16,6 +17,7 @@ from persistent_title import (
     write_persistent_title_ass,
 )
 
+from ..outlined_text import OutlinedTextLabel, Run, font_pixel_size
 from ..widgets import YouTubeShortsMockOverlay
 from .resize_geometry import (
     CORNER_NAMES,
@@ -76,10 +78,8 @@ class PersistentTitleMixin:
         if hasattr(self, "persistent_title_preview_label"):
             return
 
-        label = QLabel(self.preview_overlay_host())
+        label = OutlinedTextLabel(self.preview_overlay_host())
         label.setObjectName("PersistentTitlePreview")
-        label.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
-        label.setWordWrap(True)
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         label.setMouseTracking(True)
         label.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -87,11 +87,6 @@ class PersistentTitleMixin:
             "Click to select. Drag to reposition. Drag a corner to scale. "
             "Double-click to edit the title."
         )
-        shadow = QGraphicsDropShadowEffect(label)
-        shadow.setBlurRadius(9)
-        shadow.setOffset(2, 3)
-        shadow.setColor(QColor(0, 0, 0, 235))
-        label.setGraphicsEffect(shadow)
         label.hide()
         self.persistent_title_preview_label = label
 
@@ -119,14 +114,13 @@ class PersistentTitleMixin:
             self.preview_overlay_host()
         )
 
-    def persistent_title_preview_stylesheet(self, font_pixel_size: int) -> str:
+    def persistent_title_preview_stylesheet(self, font_px: int) -> str:
         border = "1px dashed rgba(255, 255, 255, 190)" if getattr(
             self, "persistent_title_selected", False
         ) else "none"
         return (
-            "background: transparent; color: #FFFFFF; "
-            f"border: {border}; padding: 0px; "
-            f"font-family: Arial; font-size: {font_pixel_size}px; font-weight: 900;"
+            f"background: transparent; border: {border}; padding: 0px; "
+            f"font-family: Arial; font-size: {font_px}px; font-weight: 700;"
         )
 
     def update_persistent_title_preview(self):
@@ -142,29 +136,25 @@ class PersistentTitleMixin:
             return
 
         canvas_x, canvas_y, canvas_width, canvas_height = self.preview_canvas_rect()
-        label.setText(state["text"])
-        font_pixel_size = max(16, round(canvas_width * 0.066 * state["scale"]))
-        # Apply the selection styling first. Qt stylesheets can otherwise
-        # reset a QLabel's font after the dynamic title scale is assigned.
-        label.setStyleSheet(self.persistent_title_preview_stylesheet(font_pixel_size))
-        font = QFont("Arial")
-        font.setPixelSize(font_pixel_size)
-        font.setWeight(QFont.Weight.Black)
-        label.setFont(font)
-        width = min(
-            canvas_width - 16,
-            # ``width`` is the persistent title's normalized wrap width.
-            # Keep it independent from ``scale`` so dragging a title corner
-            # visibly scales the glyphs rather than reading as a box resize.
-            max(120, round(canvas_width * state["width"])),
+        scale = canvas_width / OUTPUT_WIDTH
+        size = TITLE_FONT_SIZE * round(state["scale"] * 100) / 100
+        style = self.persistent_title_preview_stylesheet(
+            max(1, round(font_pixel_size(size) * scale))
         )
-        label.setFixedWidth(width)
-        line_height = QFontMetrics(font).lineSpacing()
-        desired_height = max(line_height, label.heightForWidth(width))
-        label.setFixedHeight(min(line_height * 3, desired_height))
+        if label.styleSheet() != style:
+            label.setStyleSheet(style)
+        # ``width`` is the persistent title's normalized wrap width. Keep it
+        # independent from ``scale`` so dragging a title corner visibly scales
+        # the glyphs rather than reading as a box resize.
+        label.set_runs(
+            [Run(word, size, "#FFFFFF", 6, 3) for word in state["text"].split()],
+            scale=scale,
+            wrap_width=OUTPUT_WIDTH * state["width"],
+            snug=False,
+        )
         anchor_x = canvas_x + round(canvas_width * state["x"])
         anchor_y = canvas_y + round(canvas_height * state["y"])
-        label.move(anchor_x - width // 2, anchor_y)
+        label.move(anchor_x - label.width() // 2, anchor_y)
         label.show()
         self.update_youtube_ui_preview()
         self.restore_program_monitor_overlay_stack()

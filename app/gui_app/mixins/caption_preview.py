@@ -11,8 +11,14 @@ computed default (see DEFAULT_CAPTION_POSITION_X/Y below).
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import QLabel
 
+from caption_groups import caption_border, caption_groups
+from make_captions import FONT_SIZE, caption_color_tag, caption_size
+from visual_emphasis import classify_word
+from ..outlined_text import OutlinedTextLabel, Run
+from recap_media.caption_alignment import ASS_SIDE_MARGIN, DEFAULT_ASS_MARGIN_V
 from render import (
     CAPTION_SAFE_MARGIN_BOTTOM,
     CAPTION_SAFE_MARGIN_LEFT,
@@ -32,7 +38,6 @@ from .resize_geometry import (
 
 CAPTION_SCALE_MIN = 0.7
 CAPTION_SCALE_MAX = 1.6
-CAPTION_BASE_FONT_PX = 15
 
 CAPTION_CORNER_CURSORS = {
     "nw": Qt.CursorShape.SizeFDiagCursor,
@@ -81,11 +86,19 @@ def coerce_caption_fraction(value) -> float:
 
 class CaptionPreviewMixin:
 
+    def _previewing_recap(self) -> bool:
+
+        return bool(getattr(self, "recap_editor_asset_plan_path", None))
+
+
     def current_caption_position(self) -> tuple[float, float]:
 
         position_x = getattr(self, "caption_position_x", None)
         position_y = getattr(self, "caption_position_y", None)
 
+        if (position_x is None or position_y is None) and self._previewing_recap():
+            # Recap captions have their own, lower, resting place.
+            return (0.5, 1.0 - DEFAULT_ASS_MARGIN_V / OUTPUT_HEIGHT)
         if position_x is None or position_y is None:
             return (DEFAULT_CAPTION_POSITION_X, DEFAULT_CAPTION_POSITION_Y)
 
@@ -192,16 +205,83 @@ class CaptionPreviewMixin:
         self.correct_transcript_segment(segment_key)
 
 
-    def caption_preview_stylesheet(self, scale: float) -> str:
+    def _caption_words(self, position_ms: int) -> list[dict]:
+        """The clip's words with any corrected lines, timed in seconds."""
 
-        font_px = max(1, round(CAPTION_BASE_FONT_PX * scale))
-        return (
-            "background-color: rgba(0, 0, 0, 140);"
-            "color: #FFFFFF;"
-            "font-weight: 700;"
-            f"font-size: {font_px}px;"
-            "border: 1px dashed rgba(255, 255, 255, 120);"
-            "padding: 4px 8px;"
+        start_ms, end_ms = int(getattr(self, "start_ms", 0)), int(getattr(self, "end_ms", 0))
+        whole_clip = start_ms <= position_ms <= end_ms
+        corrections = getattr(self, "transcript_corrections", {})
+        words: list[dict] = []
+        for segment in getattr(self, "source_transcript_segments", []):
+            if not isinstance(segment, dict):
+                continue
+            first, last = segment.get("start_ms", 0), segment.get("end_ms", 0)
+            if whole_clip:
+                if last <= start_ms or first >= end_ms:
+                    continue
+            elif not first <= position_ms <= last:
+                continue
+            corrected = str(corrections.get((first, last), "")).strip()
+            if corrected:
+                tokens = corrected.split()
+                step = (last - first) / 1000 / max(1, len(tokens))
+                words.extend(
+                    {"word": token, "start": first / 1000 + i * step,
+                     "end": first / 1000 + (i + 1) * step}
+                    for i, token in enumerate(tokens)
+                )
+            else:
+                words.extend(segment.get("words") or [])
+        if not whole_clip:
+            return words
+        return [
+            word for word in words
+            if float(word.get("end", 0)) * 1000 > start_ms
+            and float(word.get("start", 0)) * 1000 < end_ms
+        ]
+
+
+    def caption_preview_runs(self, position_ms: int) -> list[Run]:
+        """The words the final video shows at this moment, styled as it styles them."""
+
+        scale = self.current_caption_scale()
+        plain = max(1, round(FONT_SIZE * scale))
+        if self._previewing_recap():
+            segment = self.representative_caption_segment(position_ms)
+            text = self.representative_caption_text(position_ms) if segment else ""
+            return [Run(word, plain) for word in text.split()]
+
+        now = position_ms / 1000
+        energy = self.current_edit_energy()
+        for group in caption_groups(self._caption_words(position_ms)):
+            if not float(group[0]["start"]) <= now < float(group[-1]["end"]):
+                continue
+            spoken = max(i for i, word in enumerate(group) if i == 0 or float(word["start"]) <= now)
+            runs = []
+            for i, word in enumerate(group):
+                text = str(word.get("word", "") or "").strip()
+                if not text:
+                    continue
+                look = classify_word(word, energy)
+                level = str(look.get("level", "NORMAL"))
+                bgr = caption_color_tag(look, i == spoken).split("&H")[1].strip("&").zfill(6)
+                outline, shadow = caption_border(level)
+                runs.append(Run(
+                    text, caption_size(level, energy, scale),
+                    f"#{bgr[4:6]}{bgr[2:4]}{bgr[0:2]}", outline, shadow,
+                ))
+            return runs
+        return []
+
+
+    def _place_caption_label(self, position_x: float, position_y: float):
+        """ASS anchors captions by the bottom centre of the text itself."""
+
+        canvas_x, canvas_y, canvas_width, canvas_height = self.preview_canvas_rect()
+        label = self.caption_preview_label
+        label.move(
+            canvas_x + round(position_x * canvas_width) - label.width() // 2,
+            canvas_y + round(position_y * canvas_height) - label.height() + label.bottom_padding,
         )
 
 
@@ -210,10 +290,8 @@ class CaptionPreviewMixin:
         if hasattr(self, "caption_preview_label"):
             return
 
-        label = QLabel(self.preview_overlay_host())
+        label = OutlinedTextLabel(self.preview_overlay_host())
         label.setObjectName("CaptionPreviewOverlay")
-        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        label.setWordWrap(True)
         label.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents,
             False,
@@ -224,7 +302,9 @@ class CaptionPreviewMixin:
             "Drag to reposition captions in the final render.\n"
             "Double-click to correct this line's transcript text."
         )
-        label.setStyleSheet(self.caption_preview_stylesheet(1.0))
+        label.setStyleSheet(
+            "QLabel#CaptionPreviewOverlay { background: transparent; border: none; padding: 0px; }"
+        )
         label.hide()
         self.caption_preview_label = label
 
@@ -256,34 +336,25 @@ class CaptionPreviewMixin:
         self.ensure_caption_preview_label()
         label = self.caption_preview_label
 
-        canvas_x, canvas_y, canvas_width, canvas_height = (
-            self.preview_canvas_rect()
+        runs = self.caption_preview_runs(position_ms)
+        if not runs:
+            # Nothing is said here. While paused, keep something to drag.
+            if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+                self.hide_caption_preview_overlay()
+                return
+            size = max(1, round(FONT_SIZE * self.current_caption_scale()))
+            runs = [Run(word, size, "#B8B8B8") for word in PLACEHOLDER_CAPTION_TEXT.split()]
+
+        label.set_runs(
+            runs,
+            scale=self.preview_canvas_rect()[2] / OUTPUT_WIDTH,
+            wrap_width=OUTPUT_WIDTH - (
+                2 * ASS_SIDE_MARGIN if self._previewing_recap()
+                else CAPTION_SAFE_MARGIN_LEFT + CAPTION_SAFE_MARGIN_RIGHT
+            ),
+            snug=True,
         )
-
-        label.setText(self.representative_caption_text(position_ms))
-        label.setStyleSheet(
-            self.caption_preview_stylesheet(self.current_caption_scale())
-        )
-
-        box_width = min(canvas_width - 24, max(160, int(canvas_width * 0.8)))
-        label.setFixedWidth(box_width)
-        label.adjustSize()
-
-        position_x, position_y = self.current_caption_position()
-
-        anchor_x = canvas_x + round(position_x * canvas_width)
-        anchor_y = canvas_y + round(position_y * canvas_height)
-
-        # ASS \pos() with Alignment=2 anchors bottom-center -- mirror that
-        # here so the preview box lines up with where the real burn-in
-        # will land. Because the box is always repositioned from this same
-        # anchor point regardless of its current size, growing/shrinking
-        # the font via a corner-resize drag naturally stays pinned to this
-        # point without any extra anchor-preserving math.
-        screen_x = anchor_x - label.width() // 2
-        screen_y = anchor_y - label.height()
-
-        label.move(screen_x, screen_y)
+        self._place_caption_label(*self.current_caption_position())
         label.raise_()
         label.show()
 
@@ -398,7 +469,7 @@ class CaptionPreviewMixin:
         # pinned to.
         anchor_point = (
             geometry.x() + geometry.width() // 2,
-            geometry.y() + geometry.height(),
+            geometry.y() + geometry.height() - label.bottom_padding,
         )
         start_point = corner_point(
             corner, geometry.x(), geometry.y(), geometry.width(), geometry.height()
@@ -526,10 +597,7 @@ class CaptionPreviewMixin:
         self.caption_position_x = round(position_x, 3)
         self.caption_position_y = round(position_y, 3)
 
-        label = self.caption_preview_label
-        anchor_x = canvas_x + round(position_x * canvas_width)
-        anchor_y = canvas_y + round(position_y * canvas_height)
-        label.move(anchor_x - label.width() // 2, anchor_y - label.height())
+        self._place_caption_label(position_x, position_y)
 
 
     def finish_caption_preview_drag(self):

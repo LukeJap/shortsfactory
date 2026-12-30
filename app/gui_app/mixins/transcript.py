@@ -417,6 +417,9 @@ class TranscriptMixin:
                     ),
                     "text": text,
                     "original_text": text,
+                    "words": [
+                        word for word in segment.get("words") or [] if isinstance(word, dict)
+                    ],
                 }
             )
 

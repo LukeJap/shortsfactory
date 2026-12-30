@@ -75,6 +75,11 @@ except ImportError:
     from caption_term_guard import CaptionGuardViolation, check_caption_text
 
 try:
+    from .caption_groups import caption_border, caption_groups
+except ImportError:
+    from caption_groups import caption_border, caption_groups
+
+try:
     from .render import (
         CAPTION_SAFE_MARGIN_LEFT,
         CAPTION_SAFE_MARGIN_RIGHT,
@@ -1910,12 +1915,8 @@ def caption_word_text(
         else ""
     )
 
-    if level == "EXTREME":
-        border = r"\bord12\shad5"
-    elif level == "IMPACT":
-        border = r"\bord10\shad4"
-    else:
-        border = r"\bord8\shad4"
+    outline, shadow = caption_border(level)
+    border = rf"\bord{outline}\shad{shadow}"
 
     tags = (
         f"\\fs{size}"
@@ -2284,17 +2285,7 @@ def main() -> int:
     caption_emphasis_events = []
     caption_emphasis_keys = set()
 
-    index = 0
-
-    while index < len(words):
-
-        # Alternate naturally between 2 and 3 words.
-        group_size = 2 if len(events) % 3 != 2 else 3
-
-        group = words[index:index + group_size]
-
-        if not group:
-            break
+    for group in caption_groups(words):
 
         start = float(group[0]["start"])
         end = float(group[-1]["end"])
@@ -2416,8 +2407,6 @@ def main() -> int:
             emoji_candidates.append(
                 emoji_event
             )
-
-        index += len(group)
 
     emoji_events = emoji_events_from_editor_plan(
         render_settings

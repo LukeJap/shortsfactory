@@ -311,10 +311,6 @@ class RecapMixin:
             return
         recap_plan = load_editor_asset_plan(context.editor_asset_plan_path)
         recap_plan["persistent_title"] = copy.deepcopy(plan["persistent_title"])
-        if "recap_audio_settings" in plan:
-            recap_plan["recap_audio_settings"] = copy.deepcopy(
-                plan["recap_audio_settings"]
-            )
         save_editor_asset_plan(recap_plan, context.editor_asset_plan_path)
 
     def _restore_recap_audio_settings(self, editor_plan: dict) -> dict[str, float]:
@@ -391,6 +387,21 @@ class RecapMixin:
         if hasattr(self, "source_layout"):
             self.source_layout.setStretchFactor(self.drop_zone, 0)
 
+    def _bind_recap_context(self, context: RecapArtifactContext):
+        """Make this the active recap, starting from its own sound settings.
+
+        Every sound control saves all of them together, so without this the
+        first change made before Open in Editor replaced this recap's saved
+        voice and speed with whatever another recap had left behind.
+        """
+
+        known = getattr(self, "recap_artifact_context", None)
+        self.recap_artifact_context = context
+        if known is None or known.root != context.root:
+            self._restore_recap_audio_settings(
+                load_editor_asset_plan(context.editor_asset_plan_path)
+            )
+
     def clear_recap_artifact_context(self):
         """Drop recap state when the editor source changes."""
 
@@ -434,7 +445,7 @@ class RecapMixin:
             return active
 
         context = resolve_recap_artifact_context(source)
-        self.recap_artifact_context = context
+        self._bind_recap_context(context)
         return context
 
     def _recap_episode_source(self) -> Path | None:
@@ -666,7 +677,7 @@ class RecapMixin:
         context: RecapArtifactContext,
     ):
         self._persist_recap_script(script, context)
-        self.recap_artifact_context = context
+        self._bind_recap_context(context)
         self._set_recap_script_source("external")
         self.recap_active_script = script
         self.recap_active_inputs = RecapInputs(identity, story_map, script)

@@ -128,3 +128,30 @@ def test_long_work_keeps_the_window_alive_and_reports_back():
     with pytest.raises(ValueError):
         run_with_wait_box(window, "Working", broken)
     app.processEvents()
+
+
+def test_changing_one_sound_setting_keeps_the_recaps_other_saved_ones(tmp_path):
+    from editor_asset_plan import load_editor_asset_plan, save_editor_asset_plan
+    from gui_app.mixins.recap import RecapMixin
+
+    context = _context(tmp_path)
+    context.editor_asset_plan_path.parent.mkdir(parents=True, exist_ok=True)
+    saved = {"playback_speed": 1.25, "narration_speed": 1.0, "narration_pitch_semitones": 1.5,
+             "source_pitch_semitones": 1.4, "narration_gain_db": 4.0}
+    save_editor_asset_plan(
+        {"version": 1, "clips": [], "recap_audio_settings": saved}, context.editor_asset_plan_path
+    )
+
+    class Window(RecapMixin):
+        # What another recap, or a fresh install, left behind.
+        recap_speed, recap_narration_speed, recap_narration_gain_db = 1.5, 1.0, 4.0
+        recap_narration_pitch_semitones = recap_source_pitch_semitones = 1.8
+        recap_artifact_context = None
+
+    window = Window()
+    window.editor_asset_plan = {"version": 1, "clips": []}
+    window._bind_recap_context(context)
+    window.recap_speed = 1.35
+    window._persist_recap_audio_settings()
+    kept = load_editor_asset_plan(context.editor_asset_plan_path)["recap_audio_settings"]
+    assert kept == {**saved, "playback_speed": 1.35}

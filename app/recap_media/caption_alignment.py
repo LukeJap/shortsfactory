@@ -428,6 +428,7 @@ ASS_STYLE_NAME = "Recap"
 
 
 DEFAULT_ASS_MARGIN_V = 250
+ASS_SIDE_MARGIN = 70
 
 # How far above the visible content's own bottom edge (not the full
 # canvas) captions sit, when a portrait_plan is available.
@@ -506,7 +507,7 @@ def build_narration_captions_ass_content(
         "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
         f"Style: {ASS_STYLE_NAME},Arial,{FONT_SIZE},{WHITE},{WHITE},"
-        f"&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,8,4,2,70,70,{margin_v},1\n"
+        f"&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,8,4,2,{ASS_SIDE_MARGIN},{ASS_SIDE_MARGIN},{margin_v},1\n"
         "\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "

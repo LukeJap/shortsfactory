@@ -79,6 +79,14 @@ STYLESHEET =            """
                 border: none;
             }
 
+            /* Otherwise the gaps between panels take Windows' own color, which
+               is white unless Windows is in dark mode. */
+            QScrollArea#PanelScroll > QWidget > QWidget,
+            QScrollArea#CenterScroll > QWidget > QWidget,
+            QScrollArea#RightEditorScroll > QWidget > QWidget {
+                background: transparent;
+            }
+
             QLabel#AppTitle {
                 font-size: 31px;
                 font-weight: 900;
