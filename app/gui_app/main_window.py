@@ -13,6 +13,7 @@ them.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -665,6 +666,9 @@ class ShortsFactoryWindow(
         self.player.playbackStateChanged.connect(
             self.update_play_button
         )
+        self.player.playbackStateChanged.connect(
+            self.silence_when_not_playing
+        )
 
         self.player.mediaStatusChanged.connect(
             self.media_status_changed
@@ -1252,9 +1256,11 @@ def main() -> int:
 
     diagnostics.install()
 
-    app = QApplication(
-        sys.argv
-    )
+    arguments = list(sys.argv)
+    if sys.platform == "win32" and "QT_QPA_PLATFORM" not in os.environ:
+        # Windows' own letters get orange and blue edges on solid buttons.
+        arguments += ["-platform", "windows:fontengine=freetype"]
+    app = QApplication(arguments)
 
     window = ShortsFactoryWindow()
 

@@ -904,7 +904,7 @@ class RecapMixin:
         position, was_playing = prior_state
         try:
             if hasattr(self, "video_widget"):
-                player.setVideoOutput(self.video_widget)
+                player.setVideoSink(self.video_widget.videoSink())
             player.setSource(QUrl.fromLocalFile(str(media_path)))
 
             def restore_player_state():

@@ -2523,12 +2523,10 @@ class SuggestionSlider(QSlider):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRect(x + 1, y + 1, width - 2, tall - 2)
 
-        # Cut lines are holes in the clip; other notes are a thin strip under it.
+        # Cut lines are holes in the clip. Reworded lines are marked in the word list.
         for start, end in self.manual_cut_ranges:
             self.draw_range(painter, start, end, top, height, theme.color("bg", 225))
             self.draw_range(painter, start, end, top + height - 4, 4, theme.color("action"))
-        for start, end in self.edited_transcript_ranges:
-            self.draw_range(painter, start, end, top + height - 5, 5, theme.color("visual"))
         for start, end in self.caption_impact_ranges:
             self.draw_range(painter, start, end, top + height - 5, 5, theme.color("sound"), 4)
         painter.setPen(theme.color("on_video", 90))

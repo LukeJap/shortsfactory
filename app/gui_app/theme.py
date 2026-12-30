@@ -102,3 +102,4 @@ def font(pixels: int, weight: QFont.Weight = QFont.Weight.Medium) -> QFont:
     value.setPixelSize(pixels)
     value.setWeight(weight)
     return value
+

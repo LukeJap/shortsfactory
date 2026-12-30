@@ -22,6 +22,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
 )
+from PySide6.QtMultimedia import QVideoSink
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -82,6 +83,21 @@ class AspectRatioContainer(QWidget):
         )
 
 
+class VideoSurface(QWidget):
+    """Where the video sits in the preview, and where its frames arrive.
+
+    Not a QVideoWidget: Windows draws one of those above everything else, so it
+    covered the captions and the graded picture with the raw video.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._sink = QVideoSink(self)
+
+    def videoSink(self) -> QVideoSink:
+        return self._sink
+
+
 class ProgramMonitorComposition(QWidget):
     """One 9:16 preview composition with deterministic video/overlay layers."""
 
@@ -123,9 +139,6 @@ class ProgramMonitorComposition(QWidget):
         widget.setParent(self)
         widget.show()
         self._layout_layers()
-        # The decoded-frame label is deliberately a sibling above the native
-        # video surface. Qt's Windows video widget otherwise paints an opaque
-        # black matte over sibling background/overlay widgets at this size.
         self.foreground_preview.raise_()
         self.overlay_stack_invalidated.emit()
 

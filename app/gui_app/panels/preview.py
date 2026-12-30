@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import QWidget
 
-from ..widgets import AspectRatioContainer, ProgramMonitorComposition
+from ..widgets import AspectRatioContainer, ProgramMonitorComposition, VideoSurface
 from .common import IconButton, PlayButton, Slider, column, label, paint_icon, row
 
 SIDE = 24
@@ -39,11 +38,11 @@ def build(win) -> QWidget:
     win.program_monitor_composition.overlay_stack_invalidated.connect(
         win.restore_program_monitor_overlay_stack
     )
-    win.video_widget = QVideoWidget()
+    win.video_widget = VideoSurface()
     win.video_widget.setObjectName("VideoPreview")
     win.program_monitor_composition.set_foreground_video(win.video_widget)
     win.program_monitor_viewport.set_content(win.program_monitor_composition)
-    win.player.setVideoOutput(win.video_widget)
+    win.player.setVideoSink(win.video_widget.videoSink())
     video_sink = win.video_widget.videoSink()
     if video_sink is not None:
         video_sink.videoFrameChanged.connect(win.program_monitor_composition.set_background_frame)

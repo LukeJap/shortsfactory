@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QTimer, QUrl
+from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer, QUrl
 from PySide6.QtMultimedia import QMediaPlayer, QVideoFrame
 
 from .. import audio_debug
@@ -57,6 +57,11 @@ class PlaybackMixin:
         preview = getattr(self, "standard_pitch_preview", None)
         if preview is not None:
             preview.stop()
+
+    def silence_when_not_playing(self, state):
+        """The sound stream is a separate program: never let it outlive the picture."""
+        if state != QMediaPlayer.PlaybackState.PlayingState:
+            self.stop_standard_pitch_preview()
 
     def restart_standard_pitch_preview(self):
         if not self.standard_pitch_preview_enabled():
@@ -192,9 +197,7 @@ class PlaybackMixin:
             sink.setVideoFrame(QVideoFrame())
         if composition is not None:
             composition.clear_frame()
-        self.player.setVideoOutput(
-            self.video_widget
-        )
+        self.player.setVideoSink(self.video_widget.videoSink())
         self.player.setSource(
             QUrl.fromLocalFile(
                 str(path)
@@ -388,9 +391,7 @@ class PlaybackMixin:
             self.player.mediaStatus()
             == QMediaPlayer.MediaStatus.NoMedia
         ):
-            self.player.setVideoOutput(
-                self.video_widget
-            )
+            self.player.setVideoSink(self.video_widget.videoSink())
             self.player.setSource(
                 QUrl.fromLocalFile(
                     str(self.video_path)
@@ -690,11 +691,16 @@ class PlaybackMixin:
             )
 
             self.player.play()
-            QCoreApplication.processEvents()
+            # Clicks wait their turn: a Play click handled in here would be
+            # undone by the pause below, leaving sound with a frozen picture.
+            QCoreApplication.processEvents(
+                QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents
+            )
 
-            self.player.pause()
-            self.update_native_preview_audio_mute()
-            self.paused_seek_refresh_pending = False
+            if self.paused_seek_refresh_pending:  # nobody pressed Play meanwhile
+                self.player.pause()
+                self.update_native_preview_audio_mute()
+                self.paused_seek_refresh_pending = False
 
     def finish_paused_seek(self):
 

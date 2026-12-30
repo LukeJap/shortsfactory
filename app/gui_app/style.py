@@ -167,7 +167,6 @@ QLabel#EmojiResizeHandle, QLabel#CaptionResizeHandle, QLabel#PersistentTitleResi
 QLabel#EmojiResizeReadout, QLabel#CaptionResizeReadout, QLabel#PersistentTitleResizeReadout {
     background: $action; color: #FFFFFF; font-size: 13px; font-weight: 600; padding: 2px 7px;
 }
-QVideoWidget#VideoPreview { background: #000000; }
 QWidget#ProgramMonitorViewport { background: transparent; }
 """
 )
