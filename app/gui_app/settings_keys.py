@@ -34,4 +34,5 @@ RECAP_NARRATION_PITCH_SEMITONES = "recap/narration_pitch_semitones"
 RECAP_SOURCE_PITCH_SEMITONES = "recap/source_pitch_semitones"
 RECAP_LAST_SCRIPT_FOLDER = "recap/last_script_folder"
 LOOK = "look/mode"
+COLORS = "look/colors"  # his own colours on top of the look, as JSON
 WINDOW = "look/window"

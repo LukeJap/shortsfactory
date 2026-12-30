@@ -72,6 +72,8 @@ def fit(win) -> None:
     win.mode_specific_stack.setFixedWidth(LIST_WIDTH_SMALL if small else LIST_WIDTH)
     for name in win.tool_tabs.findChildren(QWidget, "SettingName"):
         name.setFixedWidth(160 if small else 230)
+    win.zoom_label.setVisible(not small)
+    win.repeat_label.setVisible(not small)
     win.timeline_zoom_slider.setVisible(not small)  # the wheel, Fit clip and Whole video remain
     win.duration_slash.setVisible(not small)
     win.duration_label.setVisible(not small)

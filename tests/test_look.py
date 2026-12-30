@@ -49,6 +49,8 @@ def test_words_are_readable_on_their_background(look):
         (colors.soft, colors.bg), (colors.soft, colors.well), (colors.warn, colors.bg),
         (colors.on_main, colors.main), (colors.clip_ink, colors.sound),
         (colors.clip_ink, colors.emoji), (colors.clip_ink, colors.visual),
+        (colors.link, colors.bg), (colors.on_edge, colors.edge),
+        (colors.on_chosen, colors.chosen), (colors.ink, colors.lane),
     ):
         assert _contrast(words, behind) >= 4.5, (look, words, behind)
     # Large bold words only.
@@ -65,6 +67,7 @@ def test_the_stylesheet_only_uses_the_look_s_own_colours(look):
         assert "$" not in stylesheet()
         # Black shows behind the video itself in either look.
         own = {str(value).upper() for value in vars(theme.PALETTES[look]).values()}
+        own |= {theme.under_mouse(value) for value in own if value.startswith("#")}
         assert used <= own | {"#000000"}
     finally:
         theme.set_look(theme.DEFAULT_LOOK)

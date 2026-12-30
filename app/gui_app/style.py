@@ -31,11 +31,12 @@ QLabel { background: transparent; }
 QLabel#Hero { font-size: 60px; font-weight: 700; }
 QLabel#Heading { font-size: 22px; font-weight: 700; }
 QLabel#Strong { font-size: 17px; font-weight: 600; }
+QLabel#Length { font-size: 19px; font-weight: 700; }
 QLabel#Soft { color: $soft; font-size: 14px; }
 QLabel#Lead { color: $soft; font-size: 19px; }
 QLabel#Value { font-weight: 600; }
-QLabel#StepNumber { color: $main; font-size: 26px; font-weight: 700; }
-QLabel#StepTick { color: $main; font-size: 22px; font-weight: 700; }
+QLabel#StepNumber { color: $link; font-size: 26px; font-weight: 700; }
+QLabel#StepTick { color: $link; font-size: 22px; font-weight: 700; }
 QLabel#Warning { color: $warn; font-size: 14px; font-weight: 600; }
 QLabel#StepNote { color: $soft; font-size: 14px; }
 QLabel#StepNote[state="offline"] { color: $warn; font-weight: 600; }
@@ -45,9 +46,9 @@ QLabel#ClockTotal { color: $soft; font-size: 18px; }
 /* ---- buttons ---- */
 QPushButton {
     background: transparent;
-    border: 2px solid $main;
+    border: 2px solid $link;
     border-radius: 0;
-    color: $main;
+    color: $link;
     font-weight: 600;
     padding: 9px 18px;
 }
@@ -57,24 +58,37 @@ QPushButton:focus { border-color: $ink; }
 QPushButton:disabled { border-color: $line; color: $soft; background: transparent; }
 
 QPushButton#Primary { background: $main; color: $on_main; }
-QPushButton#Primary:hover { background: $soft; border-color: $soft; }
+QPushButton#Primary:hover { background: $main_hover; border-color: $main_hover; }
 QPushButton#Primary:disabled { background: $well; border-color: $well; color: $soft; }
 
 QPushButton#Action {
     background: $action; border-color: $action; color: $on_action;
     font-size: 17px; font-weight: 700; padding: 8px 30px;
 }
-QPushButton#Action:hover { background: $warn; border-color: $warn; }
+QPushButton#Action:hover { background: $action_hover; border-color: $action_hover; }
 QPushButton#Action:focus { border-color: $ink; }
 QPushButton#Action:disabled { background: $well; border-color: $well; color: $soft; }
 
 QPushButton#Link, QPushButton#Remove {
-    border: 2px solid transparent; padding: 6px 4px; color: $main; background: transparent;
+    border: 2px solid transparent; padding: 6px 4px; color: $link; background: transparent;
 }
+QPushButton#Link { border-bottom-color: $track; }
 QPushButton#Remove { color: $warn; }
-QPushButton#Link:hover, QPushButton#Remove:hover { color: $ink; background: transparent; }
-QPushButton#Link:focus, QPushButton#Remove:focus { border-bottom-color: $main; }
-QPushButton#Link:disabled, QPushButton#Remove:disabled { color: $soft; }
+QPushButton#Link:hover, QPushButton#Remove:hover { color: $ink; background: transparent; border-bottom-color: $link; }
+QPushButton#Link:focus, QPushButton#Remove:focus { border-bottom-color: $link; }
+QPushButton#Link:disabled, QPushButton#Remove:disabled {
+    color: $soft; border-bottom-color: transparent;
+}
+
+QPushButton#Edge { background: $edge; border-color: $edge; color: $on_edge; padding: 6px 14px; }
+QPushButton#Edge[side="start"] { padding-left: 30px; }
+QPushButton#Edge[side="end"] { padding-right: 30px; }
+QPushButton#Edge:hover { background: $edge_hover; border-color: $edge_hover; }
+QPushButton#Edge:focus { border-color: $ink; }
+QPushButton#Quiet { border-color: $line; color: $soft; font-size: 14px; padding: 5px 12px; }
+QPushButton#Quiet:hover { color: $ink; border-color: $soft; background: transparent; }
+QPushButton#Quiet:disabled { color: $track; border-color: $line; }
+QPushButton#Quiet:focus { border-color: $ink; }
 
 QPushButton#Icon { border: 2px solid transparent; padding: 0; background: transparent; }
 QPushButton#Icon:hover { background: $well; }
@@ -86,9 +100,9 @@ QPushButton#Tab {
     color: $soft; font-size: 17px; font-weight: 600; padding: 18px 0 13px 0;
 }
 QPushButton#Tab:hover { color: $ink; }
-QPushButton#Tab:checked { color: $ink; border-bottom-color: $action; }
+QPushButton#Tab:checked { color: $ink; border-bottom-color: $tab; }
 QPushButton#Tab:focus { color: $ink; border-bottom-color: $main; }
-QPushButton#Tab:checked:focus { border-bottom-color: $action; }
+QPushButton#Tab:checked:focus { border-bottom-color: $tab; }
 
 QFrame#Segments { background: $well; border: none; }
 QPushButton#Segment {
@@ -141,9 +155,9 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 QSlider { background: transparent; }
 QSlider::groove:horizontal { background: $track; height: 4px; }
-QSlider::sub-page:horizontal { background: $main; height: 4px; }
+QSlider::sub-page:horizontal { background: $slide; height: 4px; }
 QSlider::handle:horizontal {
-    background: #FFFFFF; border: 2px solid $main; border-radius: 11px;
+    background: $knob; border: 2px solid $slide; border-radius: 11px;
     width: 18px; height: 18px; margin: -9px 0;
 }
 QSlider::handle:horizontal:hover { background: $selection; }
@@ -152,43 +166,56 @@ QSlider::handle:horizontal:disabled { background: $well; border-color: $track; }
 
 QProgressBar { background: $well; border: none; color: transparent; min-height: 8px; max-height: 8px; }
 QProgressBar#Waves { min-height: 24px; max-height: 24px; }
-QProgressBar::chunk { background: $action; }
+QProgressBar::chunk { background: $slide; }
 
 QToolTip {
     background: $ink; color: $bg; border: none; padding: 7px 10px; font-size: 14px;
 }
 
 /* ---- editing handles on the video (never exported) ---- */
-QLabel#EmojiPreviewOverlay:hover, QLabel#CaptionPreviewOverlay:hover { border: 2px solid $action; }
+QLabel#EmojiPreviewOverlay:hover, QLabel#CaptionPreviewOverlay:hover { border: 2px solid $handle; }
 QLabel#PersistentTitlePreview { background: transparent; color: #FFFFFF; border: none; }
 QLabel#EmojiResizeHandle, QLabel#CaptionResizeHandle, QLabel#PersistentTitleResizeHandle {
-    background: $action; border: 2px solid #FFFFFF;
+    background: $handle; border: 2px solid #FFFFFF;
 }
 QLabel#EmojiResizeReadout, QLabel#CaptionResizeReadout, QLabel#PersistentTitleResizeReadout {
-    background: $action; color: #FFFFFF; font-size: 13px; font-weight: 600; padding: 2px 7px;
+    background: $handle; color: #FFFFFF; font-size: 13px; font-weight: 600; padding: 2px 7px;
 }
 QWidget#ProgramMonitorViewport { background: transparent; }
 """
 )
 
 
-def _arrow_file() -> str:
-    """A stylesheet can only take the drop-down arrow from a file."""
+_arrow_ink = ""
+
+
+def _arrow_file(ink: str, settled: bool) -> str:
+    """A stylesheet can only take the drop-down arrow from a file.
+
+    While a colour is being dragged the last arrow stays: every new ink is a file.
+    """
     from pathlib import Path
     from tempfile import gettempdir
 
-    ink = theme.colors().ink
-    path = Path(gettempdir()) / f"shortsfactory_arrow_{ink.lstrip('#')}.svg"
+    global _arrow_ink
+    if settled or not _arrow_ink:
+        _arrow_ink = ink
+    path = Path(gettempdir()) / f"shortsfactory_arrow_{_arrow_ink.lstrip('#')}.svg"
     if not path.is_file():
         path.write_text(
             f'<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8">'
-            f'<path d="M1 1l5 5 5-5" fill="none" stroke="{ink}" stroke-width="2"/></svg>',
+            f'<path d="M1 1l5 5 5-5" fill="none" stroke="{_arrow_ink}" stroke-width="2"/></svg>',
             encoding="utf-8",
         )
     return path.as_posix()
 
 
-def stylesheet() -> str:
+def stylesheet(palette: theme.Palette | None = None, settled: bool = True) -> str:
+    colors = palette or theme.colors()
+    hovers = {
+        f"{name}_hover": theme.under_mouse(getattr(colors, name))
+        for name in ("main", "action", "edge")
+    }
     return _SHEET.substitute(
-        vars(theme.colors()), font=theme.font_family(), arrow=_arrow_file()
+        vars(colors), font=theme.font_family(), arrow=_arrow_file(colors.ink, settled), **hovers
     )

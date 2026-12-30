@@ -239,13 +239,13 @@ class Switch(QCheckBox):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         track = QRectF(1, (self.height() - 28) / 2, 48, 28)
-        shade = "main" if self.isChecked() else "track"
+        shade = "slide" if self.isChecked() else "track"
         painter.setPen(QPen(theme.color("ink"), 2) if self.hasFocus() else Qt.PenStyle.NoPen)
         painter.setBrush(theme.color(shade, 255 if self.isEnabled() else 110))
         painter.drawRoundedRect(track, 14, 14)
         knob = track.right() - 14 if self.isChecked() else track.left() + 14
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(theme.color("on_main" if self.isChecked() else "bg"))
+        painter.setBrush(theme.color("bg"))
         painter.drawEllipse(QPointF(knob, track.center().y()), 11, 11)
         if self.text():
             painter.setPen(theme.color("ink" if self.isEnabled() else "soft"))
@@ -279,6 +279,14 @@ def _icon_path(name: str) -> QPainterPath:
             path.moveTo(x + 3, y)
             path.lineTo(22, y)
             path.addEllipse(QPointF(x, y), 3, 3)
+    elif name == "colors":  # a drop of paint
+        path.moveTo(12, 2.5)
+        path.cubicTo(12, 2.5, 5, 10.5, 5, 15)
+        path.arcTo(QRectF(5, 8, 14, 14), 180, 180)
+        path.cubicTo(19, 10.5, 12, 2.5, 12, 2.5)
+        path.closeSubpath()
+        path.moveTo(8.5, 15)
+        path.arcTo(QRectF(8.5, 11.5, 7, 7), 180, 90)
     elif name == "phone":
         path.addRoundedRect(QRectF(6, 2, 12, 20), 2, 2)
         path.moveTo(10.5, 18.5)
@@ -325,6 +333,34 @@ def paint_icon(painter: QPainter, name: str, x: float, y: float, size: float, sh
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.drawPath(_icon_path(name))
     painter.restore()
+
+
+class EdgeButton(QPushButton):
+    """Start here / End here: the same colour as the clip's ends, with a bracket
+    on the side of the clip it moves."""
+
+    def __init__(self, text: str, start: bool, clicked, tip: str):
+        super().__init__(text)
+        self._start = start
+        self.setObjectName("Edge")
+        self.setProperty("side", "start" if start else "end")
+        self.setToolTip(tip)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(clicked)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        pen = QPen(theme.color("on_edge"), 3)
+        pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+        painter.setPen(pen)
+        middle = self.height() / 2
+        x, inward = (14, 6) if self._start else (self.width() - 14, -6)
+        painter.drawPolyline(
+            [QPointF(x + inward, middle - 8), QPointF(x, middle - 8),
+             QPointF(x, middle + 8), QPointF(x + inward, middle + 8)]
+        )
 
 
 class PlayButton(QPushButton):

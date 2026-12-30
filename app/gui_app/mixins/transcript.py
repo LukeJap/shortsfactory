@@ -721,12 +721,6 @@ class TranscriptMixin:
             )
         )
 
-        self.timeline.set_edited_transcript_ranges(
-            list(
-                self.transcript_corrections.keys()
-            )
-        )
-
 
     def load_render_timeline_overlays(self):
         """
@@ -748,9 +742,6 @@ class TranscriptMixin:
             tuple[int, int]
         ] = []
         graphic_ranges: list[
-            tuple[int, int]
-        ] = []
-        caption_impact_ranges: list[
             tuple[int, int]
         ] = []
 
@@ -972,89 +963,6 @@ class TranscriptMixin:
                             mapped_range
                         )
 
-        visual_edit_plan = (
-            WORK_DIR
-            / "visual_edit_plan.json"
-        )
-
-        if visual_edit_plan.exists():
-
-            try:
-                data = json.loads(
-                    visual_edit_plan.read_text(
-                        encoding="utf-8"
-                    )
-                )
-            except (
-                OSError,
-                json.JSONDecodeError,
-            ):
-                data = {}
-
-            events = data.get(
-                "events",
-                [],
-            )
-
-            if isinstance(
-                events,
-                list,
-            ):
-
-                for event in events:
-
-                    if not isinstance(
-                        event,
-                        dict,
-                    ):
-                        continue
-
-                    if event.get(
-                        "type"
-                    ) != "caption_emphasis":
-                        continue
-
-                    try:
-                        start = float(
-                            event.get(
-                                "start",
-                                0.0,
-                            )
-                        )
-                        end = float(
-                            event.get(
-                                "end",
-                                start,
-                            )
-                        )
-                    except (
-                        TypeError,
-                        ValueError,
-                    ):
-                        continue
-
-                    if end <= start:
-                        continue
-
-                    caption_impact_ranges.append(
-                        (
-                            selection_offset_ms
-                            + int(
-                                round(
-                                    start
-                                    * 1000
-                                )
-                            ),
-                            selection_offset_ms
-                            + int(
-                                round(
-                                    end
-                                    * 1000
-                                )
-                            ),
-                        )
-                    )
-
         self.timeline.set_scene_cut_positions(
             scene_positions
         )
@@ -1069,10 +977,6 @@ class TranscriptMixin:
 
         self.timeline.set_graphic_ranges(
             graphic_ranges
-        )
-
-        self.timeline.set_caption_impact_ranges(
-            caption_impact_ranges
         )
 
         self.refresh_transcript_timeline_overlays()

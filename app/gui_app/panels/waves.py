@@ -28,13 +28,18 @@ def _stripe(painter, xs, middle: Callable, thick: Callable) -> None:
     painter.drawPolygon(QPolygonF(top + bottom[::-1]))
 
 
-def _ready(picture: QPixmap, stripes: QColor, ratio: float) -> QPainter:
+def _use(painter: QPainter, wave: int) -> None:
+    """The colour of one wave: they take turns when there are several."""
+    choices = theme.colors().waves
+    painter.setBrush(QColor(choices[wave % len(choices)]))
+
+
+def _ready(picture: QPixmap, ratio: float) -> QPainter:
     picture.setDevicePixelRatio(ratio)
     picture.fill(Qt.GlobalColor.transparent)
     painter = QPainter(picture)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(stripes)
     return painter
 
 
@@ -59,7 +64,7 @@ class WavePicture(QWidget):
         width, height, step = self.width(), self.height(), self.STEP
         ratio = self.devicePixelRatioF()
         self._picture = QPixmap(self.size() * ratio)
-        painter = _ready(self._picture, theme.color("action"), ratio)
+        painter = _ready(self._picture, ratio)
         xs = range(-8, width + 17, 8)
 
         def full(x):
@@ -83,6 +88,7 @@ class WavePicture(QWidget):
                 pulse = 0.5 + 0.16 * math.sin(x / 78 + drift * 2.2)
                 return step * pulse * _ease(self.strength(x / width, base / height))
 
+            _use(painter, band - 2)
             if band == 2:  # it slides up out of sight towards the words
                 edge = [QPointF(x, middle(x) - (1 - full(x)) * step * 12) for x in xs]
                 painter.drawPolygon(
@@ -92,7 +98,7 @@ class WavePicture(QWidget):
         painter.end()
 
     def paintEvent(self, _event):
-        wanted = (self.size(), self.devicePixelRatioF(), theme.look())
+        wanted = (self.size(), self.devicePixelRatioF(), theme.colors().waves)
         if self._painted_for != wanted and not self.size().isEmpty():
             self._paint_waves()
             self._painted_for = wanted
@@ -104,12 +110,15 @@ _tiles: dict[tuple, QPixmap] = {}
 
 def wave_tile(length: int, height: int, step: float, ratio: float = 1.0) -> QPixmap:
     """A strip of waves whose right end meets its left end, so it can repeat."""
-    key = (length, height, step, ratio, theme.look())
+    key = (length, height, step, ratio, theme.colors().waves)
     if key not in _tiles:
+        if len(_tiles) > 12:  # dragging through colours would fill the memory
+            _tiles.clear()
         tile = QPixmap(round(length * ratio), round(height * ratio))
-        painter = _ready(tile, theme.color("action"), ratio)
+        painter = _ready(tile, ratio)
         turn = 2 * math.pi / length
         for band in range(-3, math.ceil(height / step) + 4):
+            _use(painter, band)
             _stripe(
                 painter,
                 range(-4, length + 5, 2),

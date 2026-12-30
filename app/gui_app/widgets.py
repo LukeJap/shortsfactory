@@ -1143,9 +1143,9 @@ class TimelineNavigator(QWidget):
             return
         painter = QPainter(self)
         left, right, top, height = self.usable_rect()
-        painter.fillRect(left, top, right - left, height, theme.color("well"))
+        painter.fillRect(left, top, right - left, height, theme.color("lane"))
         x1, x2 = self.thumb_bounds()
-        shade = "main" if self.drag_mode or self.underMouse() else "track"
+        shade = "slide" if self.drag_mode or self.underMouse() else "track"
         painter.fillRect(int(x1), top, max(12, int(x2 - x1)), height, theme.color(shade))
 
 

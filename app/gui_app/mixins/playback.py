@@ -237,7 +237,8 @@ class PlaybackMixin:
             0,
         )
 
-        self.selection_label.setText("")
+        for words in (self.clip_start_label, self.selection_label, self.clip_end_label):
+            words.setText("")
 
         self.generate_button.setEnabled(
             True
@@ -1184,16 +1185,10 @@ class PlaybackMixin:
             self.end_ms - self.start_ms,
         )
 
-        loop_text = (
-            ", repeating"
-            if self.selection_loop_enabled
-            else ""
-        )
-
-        self.selection_label.setText(
-            f"{duration_ms / 1000:.1f} seconds, "
-            f"{format_clock(self.start_ms)} to {format_clock(self.end_ms)}{loop_text}"
-        )
+        self.clip_start_label.setText(format_clock(self.start_ms))
+        self.selection_label.setText(f"{duration_ms / 1000:.1f} seconds")
+        self.clip_end_label.setText(format_clock(self.end_ms))
+        self.repeat_label.setText("Repeating" if self.selection_loop_enabled else "")
 
         if hasattr(
             self,

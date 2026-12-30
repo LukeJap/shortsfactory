@@ -123,12 +123,10 @@ class SuggestionSlider(QSlider):
 
         # Layered editor overlays.
         self.manual_cut_ranges: list[tuple[int, int]] = []
-        self.edited_transcript_ranges: list[tuple[int, int]] = []
         self.scene_cut_positions: list[int] = []
         self.motion_ranges: list[tuple[int, int]] = []
         self.fx_ranges: list[tuple[int, int]] = []
         self.graphic_ranges: list[tuple[int, int]] = []
-        self.caption_impact_ranges: list[tuple[int, int]] = []
         self.shown_lanes = {"source", "sfx", "emoji"}
         self._lanes: dict[str, int] | None = None
 
@@ -2224,20 +2222,6 @@ class SuggestionSlider(QSlider):
         self.update()
 
 
-    def set_edited_transcript_ranges(
-        self,
-        ranges: list[tuple[int, int]],
-    ):
-
-        self.edited_transcript_ranges = [
-            (int(start), int(end))
-            for start, end in ranges
-            if int(end) > int(start)
-        ]
-
-        self.update()
-
-
     def set_scene_cut_positions(
         self,
         positions: list[int],
@@ -2296,20 +2280,6 @@ class SuggestionSlider(QSlider):
         self.refresh_shown_lanes()
 
 
-    def set_caption_impact_ranges(
-        self,
-        ranges: list[tuple[int, int]],
-    ):
-
-        self.caption_impact_ranges = [
-            (int(start), int(end))
-            for start, end in ranges
-            if int(end) > int(start)
-        ]
-
-        self.update()
-
-
     def set_asset_clips(
         self,
         clips: list[dict],
@@ -2362,12 +2332,10 @@ class SuggestionSlider(QSlider):
     def clear_editor_overlays(self):
 
         self.manual_cut_ranges = []
-        self.edited_transcript_ranges = []
         self.scene_cut_positions = []
         self.motion_ranges = []
         self.fx_ranges = []
         self.graphic_ranges = []
-        self.caption_impact_ranges = []
         self.asset_clips = []
         self.selected_asset_clip_id = None
 
@@ -2439,7 +2407,7 @@ class SuggestionSlider(QSlider):
         color = self.CLIP_COLORS.get(kind, "visual")
         painter.fillRect(x, y, width, height, theme.color(color, 255 if active else 70))
         if selected or hovered or kind == "VOICEOVER":
-            edge = "ink" if selected or hovered else "main"
+            edge = "ink" if selected or hovered else "link"
             thick = 3 if selected else 2
             painter.setPen(QPen(theme.color(edge), thick))
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -2498,7 +2466,7 @@ class SuggestionSlider(QSlider):
         for index in range(len(self.suggested_ranges)):
             block = self.suggestion_geometry(index)
             if block is not None:
-                painter.fillRect(*(int(value) for value in block), theme.color("video_edge"))
+                painter.fillRect(*(int(value) for value in block), theme.color("edge"))
 
         block = self.source_clip_geometry()
         if block is not None:
@@ -2513,11 +2481,11 @@ class SuggestionSlider(QSlider):
                 if inside and (start, end) != (self.selection_start, self.selection_end):
                     painter.fillRect(
                         *(int(value) for value in self.suggestion_geometry(index) or (0, 0, 0, 0)),
-                        theme.color("video_edge"),
+                        theme.color("edge"),
                     )
             grip = min(8, max(3, width // 4))
-            painter.fillRect(x, y, grip, tall, theme.color("video_edge"))
-            painter.fillRect(x + width - grip, y, grip, tall, theme.color("video_edge"))
+            painter.fillRect(x, y, grip, tall, theme.color("edge"))
+            painter.fillRect(x + width - grip, y, grip, tall, theme.color("edge"))
             if self.source_clip_selected:
                 painter.setPen(QPen(theme.color("ink"), 2))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -2526,10 +2494,8 @@ class SuggestionSlider(QSlider):
         # Cut lines are holes in the clip. Reworded lines are marked in the word list.
         for start, end in self.manual_cut_ranges:
             self.draw_range(painter, start, end, top, height, theme.color("bg", 225))
-            self.draw_range(painter, start, end, top + height - 4, 4, theme.color("action"))
-        for start, end in self.caption_impact_ranges:
-            self.draw_range(painter, start, end, top + height - 5, 5, theme.color("sound"), 4)
-        painter.setPen(theme.color("on_video", 90))
+            self.draw_range(painter, start, end, top + height - 4, 4, theme.color("cut"))
+        painter.setPen(theme.color("edge", 90))
         for position in self.scene_cut_positions:
             if self.viewport_start <= position <= self.viewport_end:
                 x = int(self.value_to_x(position))
@@ -2543,7 +2509,7 @@ class SuggestionSlider(QSlider):
             if not self.viewport_start <= value <= self.viewport_end:
                 continue
             x = int(self.value_to_x(value))
-            painter.setPen(theme.color("main"))
+            painter.setPen(theme.color("edge"))
             painter.drawLine(x, lanes["source_top"], x, lanes["lane_bottom"])
             if self.dragging_handle == name:
                 words = format_precise_time(value)
@@ -2570,7 +2536,7 @@ class SuggestionSlider(QSlider):
         for name, words, _height in self.LANES:
             top, height = lanes[f"{name}_top"], lanes[f"{name}_height"]
             if height:
-                painter.fillRect(left, top, width, height, theme.color("well"))
+                painter.fillRect(left, top, width, height, theme.color("lane"))
                 painter.setPen(theme.color("soft"))
                 painter.drawText(
                     24, top, left - 32, height, Qt.AlignmentFlag.AlignVCenter, words

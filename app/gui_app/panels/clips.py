@@ -42,10 +42,10 @@ class ClipCard(QPushButton):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         chosen = bool(self.property("selected"))
         if chosen:
-            painter.fillRect(self.rect(), theme.color("main"))
+            painter.fillRect(self.rect(), theme.color("chosen"))
         elif self.underMouse() or self.hasFocus():
             painter.fillRect(self.rect(), theme.color("well"))
-        ink = "on_main" if chosen else "ink"
+        ink = "on_chosen" if chosen else "ink"
 
         frame = QRect(24, (self.height() - THUMBNAIL_HEIGHT) // 2, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT)
         if self._picture.isNull():

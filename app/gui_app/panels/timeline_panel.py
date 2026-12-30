@@ -7,20 +7,27 @@ from PySide6.QtWidgets import QWidget
 
 from ..timeline_widget import SuggestionSlider
 from ..widgets import TimelineNavigator
-from .common import Slider, button, column, label, row
+from .common import EdgeButton, Slider, button, column, label, row
 
 
 def build(win) -> QWidget:
-    win.selection_label = label("", "Strong")
-    win.start_button = button(
-        "Start here", "Link", win.set_start, "Start the clip at the marker."
+    # Laid out like the clip itself: its start, how long it is, its end.
+    win.start_button = EdgeButton(
+        "Start here", True, win.set_start, "Start the clip where the playing position is."
     )
-    win.end_button = button("End here", "Link", win.set_end, "End the clip at the marker.")
+    win.end_button = EdgeButton(
+        "End here", False, win.set_end, "End the clip where the playing position is."
+    )
+    win.clip_start_label = label("", "Soft")
+    win.selection_label = label("", "Length")
+    win.clip_end_label = label("", "Soft")
+    win.repeat_label = label("", "Soft")
+    win.repeat_label.setIndent(8)
     win.fit_selection_button = button(
-        "Fit clip", "Link", win.fit_timeline_selection, "Zoom to the clip (F)"
+        "Fit clip", "Quiet", win.fit_timeline_selection, "Zoom to the clip (F)"
     )
     win.fit_source_button = button(
-        "Whole video", "Link", win.fit_timeline_source, "Zoom out to the whole video (Ctrl+0)"
+        "Whole video", "Quiet", win.fit_timeline_source, "Zoom out to the whole video (Ctrl+0)"
     )
     win.timeline_zoom_slider = Slider(0, 100, 0)
     win.timeline_zoom_slider.setFixedWidth(170)
@@ -42,12 +49,17 @@ def build(win) -> QWidget:
     win.timeline_navigator = TimelineNavigator()
     win.timeline_navigator.viewportChangeRequested.connect(win.timeline_navigator_changed)
 
+    # Fixed widths, so End here stays put while the numbers change.
+    for words, wide in ((win.clip_start_label, 56), (win.selection_label, 128), (win.clip_end_label, 56)):
+        words.setFixedWidth(wide)
+        words.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    win.zoom_label = label("Zoom", "Soft")
     tools = row(
-        win.selection_label, win.start_button, win.end_button, None, win.fit_selection_button,
-        win.fit_source_button, win.timeline_zoom_slider,
-        margins=(24, 8, 24, 4), spacing=20,
+        win.start_button, win.clip_start_label, win.selection_label, win.clip_end_label,
+        win.end_button, win.repeat_label, None, win.zoom_label, win.timeline_zoom_slider,
+        win.fit_selection_button, win.fit_source_button,
+        margins=(24, 10, 24, 6), spacing=8,
     )
-    win.selection_label.setMinimumWidth(80)
     panel = QWidget()
     panel.setLayout(column(tools, win.timeline, win.timeline_navigator, margins=(0, 0, 0, 10)))
     win.timeline_panel = panel

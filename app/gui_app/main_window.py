@@ -699,6 +699,7 @@ class ShortsFactoryWindow(
 
         self.thumbnails = Thumbnails(self)
         theme.set_look(str(self.settings.value(LOOK, theme.DEFAULT_LOOK)))
+        self.init_colors()
         self.build_ui()
         self.apply_style()
         app = QApplication.instance()
@@ -1239,6 +1240,8 @@ class ShortsFactoryWindow(
         event,
     ):
 
+        if self.color_window is not None:
+            self.color_window.close()
         self.shutdown_batch_clips()
         self.thumbnails.stop()
         self.save_project_now()

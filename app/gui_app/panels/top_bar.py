@@ -34,6 +34,7 @@ def build(win) -> QWidget:
 
     win.undo_button = IconButton("undo", "Undo (Ctrl+Z)", win.undo_edit)
     win.redo_button = IconButton("redo", "Redo (Ctrl+Y)", win.redo_edit)
+    win.colors_button = IconButton("colors", "Change the colors", win.show_color_window)
     win.settings_button = IconButton("settings", "Settings", win.show_settings)
     win.generate_button = button("Export", "Action", win.generate_short, "Make the finished video.")
     win.generate_button.setEnabled(False)
@@ -43,11 +44,12 @@ def build(win) -> QWidget:
     left.layout().setStretch(1, 1)
     right.setLayout(
         row(
-            None, win.undo_button, win.redo_button, win.settings_button, win.generate_button,
+            None, win.undo_button, win.redo_button, win.colors_button, win.settings_button,
+            win.generate_button,
             spacing=6,
         )
     )
-    right.layout().insertSpacing(4, 14)
+    right.layout().insertSpacing(5, 14)
     for side in (left, right):
         side.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         side.setMinimumWidth(330)

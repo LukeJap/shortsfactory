@@ -33,7 +33,7 @@ def build_settings(win) -> QDialog:
         choices.append(choice)
     looks.setLayout(row(*choices, margins=(3, 3, 3, 3), spacing=0))
     holder = QFrame()
-    holder.setLayout(row(looks, None))
+    holder.setLayout(row(looks, None, button("Change colors", "", win.show_color_window)))
 
     dialog = QDialog(win)
     dialog.setWindowTitle("Settings")

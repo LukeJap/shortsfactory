@@ -6,13 +6,16 @@ details windows, and the strip along the bottom.
 
 from __future__ import annotations
 
+import json
+
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QWidget
 
 import project_store
 
 from .. import theme
-from ..panels import clips, opening, recap_steps
-from ..settings_keys import LOOK
+from ..panels import clips, colors, opening, recap_steps
+from ..settings_keys import COLORS, LOOK
 from ..style import stylesheet
 
 
@@ -94,15 +97,50 @@ class WorkspaceMixin:
 
     # ------------------------------------------------- look
 
-    def apply_style(self):
-        self.setStyleSheet(stylesheet())
+    def init_colors(self):
+        self.color_window = None
+        self._restyle_timer = QTimer(self)
+        self._restyle_timer.setSingleShot(True)
+        self._restyle_timer.setInterval(30)
+        self._restyle_timer.timeout.connect(lambda: self.apply_style(settled=False))
+        self.load_colors(self.settings.value(COLORS, ""))
+
+    def load_colors(self, saved: str):
+        """Colours he changed last time. Anything unreadable is left out."""
+        try:
+            theme.set_changes(json.loads(saved or "{}"))
+        except (TypeError, ValueError):
+            theme.set_changes({})
+
+    def show_color_window(self):
+        colors.show(self)
+
+    def show_colors(self, settled: bool):
+        """Show changed colours: painted things now, the stylesheet as fast as it can."""
+        if settled:
+            self._restyle_timer.stop()
+            self.settings.setValue(COLORS, json.dumps(theme.changes()))
+            self.apply_style()
+        elif not self._restyle_timer.isActive():
+            self._restyle_timer.start()
+        self.repaint_everything()
+
+    def apply_style(self, settled: bool = True):
+        sheet = stylesheet(settled=settled)
+        if sheet != self.styleSheet():  # it takes a moment, and waves aren't in it
+            self.setStyleSheet(sheet)
+
+    def repaint_everything(self):
+        for widget in self.findChildren(QWidget):
+            widget.update()
 
     def change_look(self, name: str):
         self.settings.setValue(LOOK, theme.set_look(name))
         self.apply_style()
         self.update_transcript_panel()
-        for widget in self.findChildren(QWidget):
-            widget.update()
+        self.repaint_everything()
+        if self.color_window is not None:
+            self.color_window.refresh()
 
     # ------------------------------------------------- side windows
 

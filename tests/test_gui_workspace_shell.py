@@ -525,9 +525,10 @@ def test_timeline_buttons_do_not_overlap_at_any_size():
             row = [
                 _rect_in_viewport(widget, window)
                 for widget in (
-                    window.selection_label, window.start_button, window.end_button,
+                    window.start_button, window.clip_start_label, window.selection_label,
+                    window.clip_end_label, window.end_button, window.repeat_label,
+                    window.zoom_label, window.timeline_zoom_slider,
                     window.fit_selection_button, window.fit_source_button,
-                    window.timeline_zoom_slider,
                 )
                 if widget.isVisible()
             ]
