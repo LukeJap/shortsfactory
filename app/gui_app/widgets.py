@@ -25,13 +25,15 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
-    QGraphicsBlurEffect,
     QLabel,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
+
+from canvas_config import OUTPUT_WIDTH
+from recap_media.portrait_framing import DEFAULT_BLUR_SIGMA
 
 from . import theme
 from .constants import ROOT, SUPPORTED_EXTENSIONS
@@ -84,6 +86,7 @@ class ProgramMonitorComposition(QWidget):
     """One 9:16 preview composition with deterministic video/overlay layers."""
 
     overlay_stack_invalidated = Signal()
+    BLUR_SHRINK = 4
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -92,9 +95,6 @@ class ProgramMonitorComposition(QWidget):
         self.background_preview.setObjectName("ProgramMonitorBackgroundPreview")
         self.background_preview.setScaledContents(False)
         self.background_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        blur = QGraphicsBlurEffect(self.background_preview)
-        blur.setBlurRadius(28)
-        self.background_preview.setGraphicsEffect(blur)
         self._background_frame = QPixmap()
         self._filter_preview_enabled = False
         self._filter_preview_energy = "PUNCHY"
@@ -276,7 +276,9 @@ class ProgramMonitorComposition(QWidget):
             return pixmap
 
         try:
+            import cv2
             import numpy as np
+
             image = pixmap.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
             width = image.width()
             height = image.height()
@@ -284,22 +286,18 @@ class ProgramMonitorComposition(QWidget):
                 return pixmap
 
             pixels = np.frombuffer(image.bits(), dtype=np.uint8).reshape(
-                height,
-                image.bytesPerLine(),
-            )[:, : width * 4].reshape(height, width, 4).copy()
-            rgb = pixels[:, :, :3].astype(np.float32) / 255.0
-
+                height, image.bytesPerLine()
+            )[:, : width * 4].reshape(height, width, 4)
+            # Contrast, brightness and saturation as one matrix per pixel. This
+            # runs on every frame while playing, so it has to be quick.
             contrast, saturation, brightness = self._filter_preview_color_adjustments
-            rgb = ((rgb - 0.5) * contrast) + 0.5 + brightness
-            rgb = np.clip(rgb, 0.0, 1.0)
-
-            luma = (
-                (rgb[:, :, 0:1] * 0.2126)
-                + (rgb[:, :, 1:2] * 0.7152)
-                + (rgb[:, :, 2:3] * 0.0722)
-            )
-            rgb = luma + ((rgb - luma) * saturation)
-            pixels[:, :, :3] = np.round(np.clip(rgb, 0.0, 1.0) * 255.0).astype(np.uint8)
+            luma = (1.0 - saturation) * np.array([0.2126, 0.7152, 0.0722])
+            mix = (np.tile(luma, (3, 1)) + saturation * np.eye(3)) * contrast
+            shift = (0.5 - 0.5 * contrast + brightness) * 255.0
+            grade = np.eye(4, 5)
+            grade[:3, :3] = mix
+            grade[:3, 4] = shift
+            pixels = cv2.transform(pixels, grade)
             return QPixmap.fromImage(
                 QImage(
                     pixels.data,
@@ -339,15 +337,41 @@ class ProgramMonitorComposition(QWidget):
             return
         if active_picture is None:
             active_picture = self._active_picture_pixmap()
-        scaled = active_picture.scaled(
-            self.size(),
+        # Blurring a small copy and stretching it looks the same as blurring the
+        # full size, for a fraction of the work on every frame.
+        small = active_picture.scaled(
+            self.size() / self.BLUR_SHRINK,
             Qt.AspectRatioMode.KeepAspectRatioByExpanding,
             Qt.TransformationMode.SmoothTransformation,
         )
-        x = max(0, (scaled.width() - self.width()) // 2)
-        y = max(0, (scaled.height() - self.height()) // 2)
+        wide, tall = (round(side / self.BLUR_SHRINK) for side in (self.width(), self.height()))
+        small = small.copy((small.width() - wide) // 2, (small.height() - tall) // 2, wide, tall)
+        # The finished video grades the picture before splitting off this copy.
+        small = self._filtered_preview_pixmap(small)
+        try:
+            import cv2
+            import numpy as np
+
+            # The same softness as the finished video, at this preview's size.
+            sigma = DEFAULT_BLUR_SIGMA * self.width() / OUTPUT_WIDTH / self.BLUR_SHRINK
+            image = small.toImage().convertToFormat(QImage.Format.Format_RGBX8888)
+            pixels = np.frombuffer(image.bits(), dtype=np.uint8).reshape(
+                image.height(), image.bytesPerLine()
+            )[:, : image.width() * 4].reshape(image.height(), image.width(), 4)
+            soft = cv2.GaussianBlur(pixels, (0, 0), sigma, borderType=cv2.BORDER_REPLICATE)
+            image = QImage(
+                soft.data, image.width(), image.height(), soft.strides[0],
+                QImage.Format.Format_RGBX8888,
+            )
+            small = QPixmap.fromImage(image.copy())
+        except Exception:
+            pass  # still soft from being stretched
         self.background_preview.setPixmap(
-            scaled.copy(x, y, self.width(), self.height())
+            small.scaled(
+                self.size(),
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
         )
 
     def _update_foreground_pixmap(self, active_picture: QPixmap | None = None):

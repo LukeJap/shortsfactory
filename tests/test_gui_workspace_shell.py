@@ -169,7 +169,7 @@ def test_program_monitor_skips_duplicate_preview_grade_for_prepolished_recap_med
         _close(app, window)
 
 
-def test_program_monitor_filter_preview_never_processes_the_blurred_background():
+def test_blurred_background_is_graded_like_the_export_but_only_at_a_small_size():
     app, window = _window()
     try:
         composition = window.program_monitor_composition
@@ -182,7 +182,10 @@ def test_program_monitor_filter_preview_never_processes_the_blurred_background()
 
         composition._update_background_pixmap(source)
 
-        assert calls == []
+        # Runs on every frame while playing: never grade it at full size.
+        assert len(calls) == 1
+        assert calls[0].width() * 4 <= composition.width()
+        assert composition.background_preview.pixmap().size() == composition.size()
     finally:
         _close(app, window)
 

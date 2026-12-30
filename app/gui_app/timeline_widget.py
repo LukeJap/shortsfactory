@@ -129,6 +129,7 @@ class SuggestionSlider(QSlider):
         self.graphic_ranges: list[tuple[int, int]] = []
         self.caption_impact_ranges: list[tuple[int, int]] = []
         self.shown_lanes = {"source", "sfx", "emoji"}
+        self._lanes: dict[str, int] | None = None
 
         self.setMouseTracking(
             True
@@ -214,6 +215,8 @@ class SuggestionSlider(QSlider):
         self,
     ) -> dict[str, int]:
 
+        if self._lanes is not None:
+            return self._lanes
         ruler_top, ruler_bottom, gap = 0, 32, 6
         lanes = {"ruler_top": ruler_top, "ruler_bottom": ruler_bottom}
         top = ruler_bottom + gap
@@ -224,6 +227,7 @@ class SuggestionSlider(QSlider):
             if shown:
                 top += height + gap
         lanes["lane_bottom"] = top - gap
+        self._lanes = lanes  # asked for hundreds of times in one repaint
         return lanes
 
     def refresh_shown_lanes(self):
@@ -236,6 +240,7 @@ class SuggestionSlider(QSlider):
             shown.add("visual")
         if shown != self.shown_lanes:
             self.shown_lanes = shown
+            self._lanes = None
             self.setFixedHeight(self.required_lane_stack_height())
         self.update()
 
