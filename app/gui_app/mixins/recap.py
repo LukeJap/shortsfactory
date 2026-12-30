@@ -1807,7 +1807,7 @@ class RecapMixin:
                     "kind": "VOICEOVER",
                     "start": round(start, 3),
                     "end": round(end, 3),
-                    "label": str(segment.get("text", ""))[:60],
+                    "label": str(segment.get("text", "")),
                     "active": segment_id in durations,
                     "volume": 1.0,
                     "manual_override": False,
