@@ -48,6 +48,9 @@ def build(win) -> QWidget:
         win.standard_audio_pitch_label,
     )
 
+    song = _holder(win.music_label, win.clear_music_button, win.music_button)
+    song.layout().setStretch(0, 1)  # a long song name gets the room, not the button
+
     scroll, body = page()
     body.addWidget(
         setting(
@@ -57,8 +60,7 @@ def build(win) -> QWidget:
     )
     body.addWidget(line())
     body.addWidget(
-        setting("Music", "Plays under everything",
-                _holder(win.music_label, win.clear_music_button, win.music_button))
+        setting("Music", "Plays under everything", song)
     )
     body.addWidget(setting("Music volume", "", win.music_volume_slider, win.music_volume_label))
     body.addWidget(line())
