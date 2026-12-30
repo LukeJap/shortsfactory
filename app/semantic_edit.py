@@ -18,6 +18,7 @@ import requests
 
 try:
     from .ollama_config import OLLAMA_HOST, OLLAMA_MODEL
+    from .ollama_server import ensure_running
     from .visual_emphasis import (
         auto_cut_energy_for_aggression,
         auto_cut_profile,
@@ -32,6 +33,7 @@ try:
     )
 except ImportError:
     from ollama_config import OLLAMA_HOST, OLLAMA_MODEL
+    from ollama_server import ensure_running
     from visual_emphasis import (
         auto_cut_energy_for_aggression,
         auto_cut_profile,
@@ -73,7 +75,8 @@ def semantic_ai_timeout_seconds() -> float:
 
 
 def semantic_ai_preflight_warning() -> str | None:
-    """Return quickly when the optional local AI service is unavailable."""
+    """Start the local AI if it is installed; say why when it can't be used."""
+    ensure_running(OLLAMA_HOST)
     url = f"{OLLAMA_HOST.rstrip('/')}/api/tags"
 
     try:

@@ -17,6 +17,7 @@ from .pipeline import DEFAULT_OUTPUT_DIR, run_recap_pipeline
 from .source import SourceMismatchError, detect_scene_boundaries
 from .research import ResearchUnavailableError
 from .writer import RecapWriter
+from ollama_server import ensure_running
 from pipeline_paths import WORK_DIR
 
 
@@ -96,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"WARNING: Scene detection unavailable: {exc}")
 
     ollama_model = OllamaJsonModel() if args.use_ollama else None
+    if ollama_model is not None:
+        ensure_running(ollama_model.host)
     writer = RecapWriter(ollama_model) if ollama_model is not None else None
     try:
         artifacts = run_recap_pipeline(

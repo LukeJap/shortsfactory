@@ -22,6 +22,12 @@ from PySide6 import QtCore  # noqa: E402
 
 _RealSettings = QtCore.QSettings
 
+import ollama_server  # noqa: E402
+
+# No test may start or stop the real one.
+ollama_server.find_program = lambda: None
+ollama_server.STARTED_FILE = _SANDBOX / "started_ollama.txt"
+
 
 class _SandboxSettings(_RealSettings):
     def __init__(self, *_args, **_kwargs):

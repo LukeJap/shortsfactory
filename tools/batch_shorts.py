@@ -428,6 +428,12 @@ def stream_subprocess(cmd: list[str], log_path: Path) -> int:
         return process.returncode
 
 
+def last_lines(log_path: Path, count: int = 4) -> list[str]:
+    """What a failed step said at the end, which is where the reason is."""
+    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return [line.strip() for line in lines if line.strip()][-count:]
+
+
 def run_analyze(source: Path, transcript: Path, max_clips: int, log_path: Path) -> int:
     cmd = [
         sys.executable,
@@ -741,7 +747,10 @@ def main(argv: list[str] | None = None) -> int:
     analyze_log = run_dir / "analyze.log"
     returncode = run_analyze(source, transcript, args.max_clips, analyze_log)
     if returncode != 0:
-        raise SystemExit(f"Clip discovery failed (exit {returncode}); see {analyze_log}")
+        log("Finding clips didn't work:")
+        for line in last_lines(analyze_log):
+            log(f"  {line}")
+        raise SystemExit(f"Everything it said is in {analyze_log}")
 
     candidates = load_candidates(args.max_clips)
     if not candidates:

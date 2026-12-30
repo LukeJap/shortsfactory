@@ -811,8 +811,11 @@ class AIClipHunterMixin:
                 self.video_path is not None
             )
 
+            said = self.render_log.toPlainText()[-1500:]
             self.suggestions_label.setText(
-                "Finding clips didn't work. Open Details to see why."
+                "Finding clips needs Ollama, and it didn't start. Open Details to see what to do."
+                if "Finding clips needs Ollama" in said
+                else "Finding clips didn't work. Open Details to see why."
             )
 
             self.render_log.append(

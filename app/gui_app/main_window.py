@@ -21,6 +21,7 @@ from PySide6.QtCore import Qt, QEvent, QPoint, QProcess, QProcessEnvironment, QS
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QApplication, QLineEdit, QMainWindow, QPlainTextEdit, QTextEdit
 
+import ollama_server
 from editor_asset_plan import load_editor_asset_plan
 from visual_emphasis import (
     auto_cut_aggression_from_energy,
@@ -1249,6 +1250,7 @@ class ShortsFactoryWindow(
         self.stop_standard_pitch_preview()
         self.scrub_audio.shutdown()
         self.sfx_preview.shutdown()
+        ollama_server.stop_if_started()
         self.settings.setValue(WINDOW, self.saveGeometry())
         super().closeEvent(
             event

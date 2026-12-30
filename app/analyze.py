@@ -16,7 +16,6 @@ import json
 import os
 import random
 import re
-import shutil
 import sys
 import time
 import zlib
@@ -34,6 +33,7 @@ from caption_term_guard import (
     record_guarded_term_incident,
 )
 from ollama_config import OLLAMA_HOST as DEFAULT_OLLAMA_HOST
+from ollama_server import ensure_running, find_program
 from pipeline_paths import WORK_DIR
 from safe_io import write_text_atomic
 
@@ -3906,17 +3906,14 @@ def write_analysis(root: Path, analysis: dict[str, Any]) -> Path:
 
 def print_ollama_setup_help(host: str, detail: str) -> None:
     log("")
-    log("Ollama is not ready, so no clip analysis was generated.")
-    log(detail)
-
-    if shutil.which("ollama") is None:
-        log("Install Ollama for Windows from https://ollama.com/download/windows")
+    log("Finding clips needs Ollama, the free program that runs the local AI, and it isn't ready.")
+    if find_program() is None:
+        log("It isn't installed. Get it from https://ollama.com/download/windows")
+    elif "installed" in detail:
+        log("It has no AI model yet. To get one, run: ollama pull llama3.1:8b")
     else:
-        log("The Ollama command is installed, but the local server is not responding.")
-        log("Start Ollama from the Windows app, or run: ollama serve")
-
-    log("Then install a local model, for example: ollama pull llama3.1:8b")
-    log(f"The analyzer is checking this Ollama host: {host}")
+        log("The app tried to start it and got no answer. Open Ollama from the Start menu, then try again.")
+    log(f"({detail} Address: {host})")
 
 
 def parse_cli_args() -> argparse.Namespace:
@@ -4064,6 +4061,7 @@ def main() -> int:
 
     host = normalize_ollama_host(os.environ.get("OLLAMA_HOST"))
     log(f"Checking Ollama at {host}...")
+    ensure_running(host, log)
     models, ollama_error = get_ollama_models(host)
     if ollama_error:
         print_ollama_setup_help(host, ollama_error)
