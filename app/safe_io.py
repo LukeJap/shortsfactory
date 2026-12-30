@@ -56,6 +56,19 @@ def _parse_object(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def read_json_or_empty(path: Path) -> dict[str, Any]:
+    """For files a step can do without: anything missing or unreadable is ``{}``."""
+    return _parse_object(Path(path)) or {}
+
+
+def read_json_required(path: Path) -> dict[str, Any]:
+    """For files a step cannot run without: a missing or broken one stops it."""
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"File not found: {path}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def write_json_atomic(
     path: Path, payload: dict[str, Any], *, keep_backup: bool = False, durable: bool = True
 ) -> None:

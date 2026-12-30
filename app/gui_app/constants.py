@@ -27,8 +27,6 @@ SUPPORTED_EXTENSIONS = {
     ".m4v",
 }
 
-VISUAL_EVENT_PREFIX = "SF_VISUAL_EVENT "
-
 # Clips requested for a long source; also the size of the card pool.
 LONG_SOURCE_CLIP_COUNT = 10
 LONG_SOURCE_MIN_MINUTES = 10

@@ -23,6 +23,8 @@ import sys
 import zlib
 from pathlib import Path
 
+from safe_io import read_json_or_empty as load_json
+
 try:
     from .visual_emphasis import (
         DEFAULT_ENERGY,
@@ -51,10 +53,8 @@ try:
         coerce_emoji_fraction,
         coerce_emoji_scale,
         DEFAULT_EMOJI_BLOCKLIST,
-        emoji_filename,
         emoji_pixel_to_fraction,
         event_default_position_px,
-        normalize_emoji,
         normalized_emoji_identity,
     )
 except ImportError:
@@ -62,10 +62,8 @@ except ImportError:
         coerce_emoji_fraction,
         coerce_emoji_scale,
         DEFAULT_EMOJI_BLOCKLIST,
-        emoji_filename,
         emoji_pixel_to_fraction,
         event_default_position_px,
-        normalize_emoji,
         normalized_emoji_identity,
     )
 
@@ -103,14 +101,12 @@ except ImportError:
 try:
     from .timeline_mapping import (
         keep_segments,
-        load_json,
         map_source_interval_to_tight,
         map_tight_interval_to_final,
     )
 except ImportError:
     from timeline_mapping import (
         keep_segments,
-        load_json,
         map_source_interval_to_tight,
         map_tight_interval_to_final,
     )
@@ -180,7 +176,6 @@ FONT_SIZE = 78
 
 # Only two caption colors.
 WHITE = "&H00FFFFFF"
-YELLOW = "&H0000FFFF"
 
 INLINE_WHITE = r"\c&HFFFFFF&"
 INLINE_YELLOW = r"\c&H00FFFF&"

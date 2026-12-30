@@ -38,7 +38,7 @@ from recap_media.orpheus_provider import (
     OrpheusError,
     OrpheusProvider,
 )
-from safe_io import write_text_atomic
+from safe_io import read_json_or_empty as _load_manifest, write_text_atomic
 
 VOICEOVER_DIR = RECAP_DIR / "voiceover"
 MANIFEST_PATH = VOICEOVER_DIR / "voiceover_manifest.json"
@@ -126,17 +126,6 @@ def narration_content_hash(text: str, voice: str, speed: float) -> str:
         sort_keys=True,
     ).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
-
-
-def _load_manifest(path: Path) -> dict[str, Any]:
-
-    if not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
 
 
 def _save_manifest(manifest: dict[str, Any], path: Path) -> None:

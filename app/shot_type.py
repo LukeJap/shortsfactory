@@ -8,12 +8,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 from pathlib import Path
 from statistics import median
 from typing import Any
-from safe_io import write_text_atomic
+from safe_io import read_json_or_empty as load_json, write_text_atomic
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,16 +35,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", required=True)
 
     return parser.parse_args()
-
-
-def load_json(path: Path) -> dict[str, Any]:
-
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-    return data if isinstance(data, dict) else {}
 
 
 def scene_boundaries(

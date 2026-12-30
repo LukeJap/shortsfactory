@@ -312,19 +312,6 @@ class EmojiPreviewMixin:
             self.emoji_resize_handles.append(handles)
 
 
-    def hide_emoji_preview_overlays(self):
-
-        for label in getattr(self, "emoji_preview_labels", []):
-            label.hide()
-        for handles in getattr(self, "emoji_resize_handles", []):
-            for handle in handles.values():
-                handle.hide()
-        if hasattr(self, "emoji_resize_readout"):
-            self.emoji_resize_readout.hide()
-        self.emoji_resize_hover_slot = None
-        self.emoji_preview_active = []
-
-
     def update_emoji_preview_overlay(self, position_ms: int):
 
         if not hasattr(self, "video_widget"):
@@ -610,10 +597,8 @@ class EmojiPreviewMixin:
 
         self.emoji_resize_dragging = True
         self.emoji_resize_drag_slot = slot_index
-        self.emoji_resize_handle = corner
         self.emoji_resize_anchor_name = anchor_name
         self.emoji_resize_anchor = anchor_point
-        self.emoji_resize_start_point = start_point
         self.emoji_resize_global_anchor = (global_anchor.x(), global_anchor.y())
         self.emoji_resize_global_start = (global_start.x(), global_start.y())
         self.emoji_resize_start_scale = coerce_emoji_scale(

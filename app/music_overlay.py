@@ -10,11 +10,12 @@ completes; replaces the video file in place via a temp file swap.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+from safe_io import read_json_or_empty as read_json
 
 try:
     from .pipeline_paths import SFX_PLAN_PATH
@@ -67,25 +68,6 @@ def run(command: list[str]) -> None:
         cwd=ROOT,
         check=True,
     )
-
-
-def read_json(
-    path: Path,
-) -> dict:
-
-    try:
-        data = json.loads(
-            path.read_text(
-                encoding="utf-8",
-            )
-        )
-    except (
-        OSError,
-        json.JSONDecodeError,
-    ):
-        return {}
-
-    return data if isinstance(data, dict) else {}
 
 
 def sfx_events_for_ducking() -> list[dict]:

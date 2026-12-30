@@ -21,13 +21,12 @@ import sys
 from pathlib import Path
 from typing import Any
 from pipeline_paths import WORK_DIR
-from safe_io import write_text_atomic
+from safe_io import read_json_or_empty as load_json, write_text_atomic
 
 try:
     from .visual_emphasis import (
         DEFAULT_ENERGY,
         classify_word,
-        energy_profile,
         intensity_for_moment,
         load_render_settings,
         normalize_energy,
@@ -37,7 +36,6 @@ except ImportError:
     from visual_emphasis import (
         DEFAULT_ENERGY,
         classify_word,
-        energy_profile,
         intensity_for_moment,
         load_render_settings,
         normalize_energy,
@@ -69,15 +67,6 @@ MIN_EVENT_SPACING_SECONDS = 1.15
 
 def log(message: str = "") -> None:
     print(message, flush=True)
-
-
-def load_json(path: Path) -> dict[str, Any]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-    return data if isinstance(data, dict) else {}
 
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
@@ -653,7 +642,6 @@ def filter_for_audio_segment(
     audio_source: str,
 ) -> str:
     label = f"[a{index}]"
-    segment_type = str(segment.get("type", "normal"))
 
     source_start = as_float(segment.get("source_start"), 0.0)
     source_end = as_float(segment.get("source_end"), source_start)

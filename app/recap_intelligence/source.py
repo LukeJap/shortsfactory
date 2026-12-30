@@ -334,44 +334,6 @@ def detect_scene_boundaries(
     return cuts
 
 
-def sample_keyframes(
-    video: Path,
-    timestamps: Sequence[float],
-    output_dir: Path,
-) -> list[dict[str, Any]]:
-    """Extract one frame per requested timestamp for a future vision adapter."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    samples: list[dict[str, Any]] = []
-    for index, timestamp in enumerate(timestamps, start=1):
-        path = output_dir / f"frame_{index:04d}_{timestamp:.3f}.png"
-        result = subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-ss",
-                f"{max(0.0, timestamp):.3f}",
-                "-i",
-                str(video),
-                "-frames:v",
-                "1",
-                str(path),
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if result.returncode != 0 or not path.exists():
-            continue
-        samples.append(
-            {
-                "timestamp": round(max(0.0, timestamp), 3),
-                "path": str(path.resolve()),
-            }
-        )
-    return samples
-
-
 def _tokens(value: str) -> set[str]:
     return {
         token

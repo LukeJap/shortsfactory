@@ -18,7 +18,6 @@ from PySide6.QtCore import QRect
 HANDLE_PIXELS = 12
 
 CORNER_NAMES = ("nw", "ne", "sw", "se")
-EDGE_NAMES = ("n", "s", "e", "w")
 
 OPPOSITE_CORNER = {
     "nw": "se",
@@ -64,46 +63,6 @@ def corner_handle_rects(
     }
 
 
-def edge_midpoint(
-    edge: str,
-    x: int,
-    y: int,
-    w: int,
-    h: int,
-) -> tuple[int, int]:
-    if edge == "n":
-        return (x + w // 2, y)
-    if edge == "s":
-        return (x + w // 2, y + h)
-    if edge == "w":
-        return (x, y + h // 2)
-    return (x + w, y + h // 2)
-
-
-def edge_handle_rect(
-    edge: str,
-    x: int,
-    y: int,
-    w: int,
-    h: int,
-) -> QRect:
-    px, py = edge_midpoint(edge, x, y, w, h)
-    half = HANDLE_PIXELS // 2
-    return QRect(px - half, py - half, HANDLE_PIXELS, HANDLE_PIXELS)
-
-
-def edge_handle_rects(
-    x: int,
-    y: int,
-    w: int,
-    h: int,
-) -> dict[str, QRect]:
-    return {
-        edge: edge_handle_rect(edge, x, y, w, h)
-        for edge in EDGE_NAMES
-    }
-
-
 def uniform_scale_ratio(
     anchor_x: float,
     anchor_y: float,
@@ -123,22 +82,6 @@ def uniform_scale_ratio(
         return 1.0
     mouse_dist = math.hypot(mouse_x - anchor_x, mouse_y - anchor_y)
     return mouse_dist / start_dist
-
-
-def axis_scale_ratio(
-    anchor: float,
-    start: float,
-    mouse: float,
-) -> float:
-    """
-    Single-axis equivalent of uniform_scale_ratio(), for edge-handle
-    (non-uniform stretch) drags.
-    """
-
-    start_span = abs(start - anchor)
-    if start_span <= 0:
-        return 1.0
-    return abs(mouse - anchor) / start_span
 
 
 def format_scale_readout(

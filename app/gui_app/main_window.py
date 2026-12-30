@@ -309,13 +309,7 @@ class ShortsFactoryWindow(
         # User-fixed transcript text, keyed by absolute source segment timing.
         self.transcript_corrections: dict[tuple[int, int], str] = {}
 
-        self.current_image_model_title = ""
-        self.selected_image_model_title = ""
-        self.updating_image_model_combo = False
-        self.image_quality = "BALANCED"
-        self.updating_visual_inspector = False
         self.updating_timeline_item_inspector = False
-        self.user_visual_edits = False
         self.updating_timeline_controls = False
         self.paused_seek_refresh_pending = False
         self.selection_loop_enabled = False

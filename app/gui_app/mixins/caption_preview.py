@@ -494,7 +494,6 @@ class CaptionPreviewMixin:
         )
 
         self.caption_resize_dragging = True
-        self.caption_resize_handle = corner
         self.caption_resize_anchor = (global_anchor.x(), global_anchor.y())
         self.caption_resize_start_point = (global_start.x(), global_start.y())
         self.caption_resize_start_scale = self.current_caption_scale()

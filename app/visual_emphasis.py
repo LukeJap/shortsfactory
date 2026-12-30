@@ -15,9 +15,8 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 from typing import Any
-from safe_io import write_text_atomic
+from safe_io import read_json_or_empty as read_json, write_text_atomic
 
 try:
     from .canvas_config import OUTPUT_HEIGHT, OUTPUT_WIDTH
@@ -500,32 +499,6 @@ def auto_cut_profile(aggression: Any) -> dict[str, Any]:
     profile = dict(energy_profile(auto_cut_energy_for_aggression(value)))
     profile.update(auto_cut_aggression_settings(value))
     return profile
-
-
-def read_json(
-    path: Path,
-) -> dict[str, Any]:
-
-    try:
-        data = json.loads(
-            path.read_text(
-                encoding="utf-8",
-            )
-        )
-    except (
-        OSError,
-        json.JSONDecodeError,
-    ):
-        return {}
-
-    return (
-        data
-        if isinstance(
-            data,
-            dict,
-        )
-        else {}
-    )
 
 
 def load_render_settings() -> dict[str, Any]:

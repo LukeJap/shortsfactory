@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 from typing import Any
 from pipeline_paths import WORK_DIR
-from safe_io import write_text_atomic
+from safe_io import read_json_or_empty as load_json, write_text_atomic
 
 try:
     from .visual_emphasis import (
@@ -82,30 +82,6 @@ def as_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
-
-
-def load_json(path: Path) -> dict[str, Any]:
-
-    if not path.exists():
-        return {}
-
-    try:
-        data = json.loads(
-            path.read_text(
-                encoding="utf-8"
-            )
-        )
-    except (
-        OSError,
-        json.JSONDecodeError,
-    ):
-        return {}
-
-    return (
-        data
-        if isinstance(data, dict)
-        else {}
-    )
 
 
 def ffprobe_duration(
@@ -194,80 +170,6 @@ def candidate_cut_from_dict(
         start,
         end,
     )
-
-
-def cut_is_approved(
-    item: dict[str, Any],
-) -> bool:
-
-    # Pause plans usually contain only actual cuts, so absent approval
-    # fields default to True.
-
-    boolean_fields = (
-        "approved",
-        "verified",
-        "keep_cut",
-        "accepted",
-        "apply",
-    )
-
-    for field in boolean_fields:
-
-        if field in item:
-
-            return bool(
-                item.get(field)
-            )
-
-    decision = str(
-        item.get(
-            "decision",
-            item.get(
-                "verifier_decision",
-                "",
-            ),
-        )
-        or ""
-    ).strip().lower()
-
-    if decision:
-
-        if decision in {
-            "reject",
-            "rejected",
-            "no",
-            "false",
-        }:
-            return False
-
-        if decision in {
-            "approve",
-            "approved",
-            "yes",
-            "true",
-            "accept",
-            "accepted",
-        }:
-            return True
-
-    status = str(
-        item.get(
-            "status",
-            "",
-        )
-        or ""
-    ).strip().lower()
-
-    if status in {
-        "rejected",
-        "reject",
-        "disabled",
-        "skip",
-        "skipped",
-    }:
-        return False
-
-    return True
 
 
 def parse_cut_list(

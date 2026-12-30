@@ -152,28 +152,6 @@ def format_precise_time(milliseconds: int) -> str:
     return f"{minutes:02d}:{seconds:02d}.{millis:03d}"
 
 
-def format_card_time(milliseconds: int) -> str:
-    seconds = max(
-        0.0,
-        milliseconds / 1000,
-    )
-    hours = int(
-        seconds
-        // 3600
-    )
-    minutes = int(
-        (
-            seconds
-            % 3600
-        )
-        // 60
-    )
-    remaining = seconds % 60
-    if hours:
-        return f"{hours:02d}:{minutes:02d}:{remaining:04.1f}"
-    return f"{minutes:02d}:{remaining:04.1f}"
-
-
 def is_generic_editor_text(text: str) -> bool:
     normalized = " ".join(
         str(

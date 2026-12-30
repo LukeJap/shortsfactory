@@ -965,7 +965,6 @@ class TMDBProvider:
                 claims=[claim for packet in packets for claim in packet.claims],
                 segment_packets=packets,
             )
-        alternate = identity.get("alternate_numbering", {})
         season = identity.get("season")
         number = identity.get("container_episode") or identity.get("episode")
         if season is None or number is None:

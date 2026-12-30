@@ -532,22 +532,6 @@ def build_narration_captions_ass_content(
     return header + body + ("\n" if body else "")
 
 
-def write_narration_captions_ass_file(
-    narration_captions: dict[str, Any],
-    voiceover_clips: list[dict[str, Any]],
-    path: Path,
-    portrait_plan: dict[str, Any] | None = None,
-) -> None:
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomic(
-        path,
-        build_narration_captions_ass_content(
-            narration_captions, voiceover_clips, portrait_plan
-        ),
-    )
-
-
 def write_narration_captions(
     captions: dict[str, Any],
     path: Path = RECAP_NARRATION_CAPTIONS_PATH,

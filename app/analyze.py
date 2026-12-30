@@ -74,7 +74,6 @@ CLIP_BOUNDARY_LEEWAY_SECONDS = 4.0
 FIRST_STAGE_RANKING_BATCH_SIZE = 8
 FIRST_STAGE_SHORTLIST_COUNT = 2
 FIRST_STAGE_CONTEXT_MAX_CHARS = 2400
-FINAL_RANKING_CONTEXT_MAX_CHARS = 6000
 # Ollama defaults llama3.1:8b to a 4096-token context. A first-stage batch of
 # 8 one-minute transcripts plus instructions plus FIRST_STAGE_CONTEXT_MAX_CHARS
 # of source context can exceed that and get silently truncated. Set both
@@ -93,9 +92,6 @@ TITLING_CLIP_TEXT_MAX_CHARS = 700
 # Ollama request timeout tracks the output budget at a conservative rate.
 TIMEOUT_TOKENS_PER_SECOND = 5
 TIMEOUT_SLACK_SECONDS = 60
-# The final pass asks for this many times the requested clip count, so
-# quota/overlap filtering has a real pool to backfill from.
-FINAL_SELECTION_MULTIPLIER = 3
 RUBRIC_FIELDS = ("hook_strength", "self_contained", "payoff", "peak")
 # hook_strength is scored deterministically in Python (see hook_strength()
 # below) rather than by the model, so the model's schema/rubric cover only
@@ -106,7 +102,6 @@ RANKING_TITLE_MAX_CHARS = 60
 RANKING_HOOK_MAX_CHARS = 80
 # At most this fraction of returned clips may be longer than LONG_CLIP_SECONDS.
 LONG_CLIP_SECONDS = 70.0
-MAX_LONG_CLIP_FRACTION = 0.5
 # Max selections whose start falls in the same equal-width source region.
 MAX_SELECTIONS_PER_REGION = 2
 # 8192 is a hard ceiling: a 16k context spills the KV cache past 8GB VRAM and
@@ -1348,44 +1343,6 @@ def ranking_num_ctx(prompt_chars: int, num_predict: int) -> int:
     return min(size, RANKING_NUM_CTX_MAX)
 
 
-def estimated_request_tokens(prompt_chars: int, num_predict: int) -> int:
-    """Same estimate ranking_num_ctx() sizes the context from."""
-    return prompt_chars // 3 + num_predict + 512
-
-
-def shrink_pool_to_context(
-    transcript: TranscriptData,
-    shortlist: list[tuple[CandidateWindow, int, str]],
-    target_clip_count: int,
-) -> list[tuple[CandidateWindow, int, str]]:
-    """Drop the weakest candidates until the final request fits RANKING_NUM_CTX.
-
-    Shrinks the pool rather than ever stepping num_ctx past 8192.
-    """
-    pool = list(shortlist)
-    while True:
-        windows = [window for window, _score, _reason in sorted(pool, key=lambda c: c[0].start)]
-        selection_count = min(len(windows), target_clip_count * FINAL_SELECTION_MULTIPLIER)
-        prompt = build_window_ranking_prompt(
-            transcript,
-            windows,
-            target_clip_count=selection_count,
-            context_max_chars=FINAL_RANKING_CONTEXT_MAX_CHARS,
-            detailed=True,
-        )
-        estimate = estimated_request_tokens(
-            len(prompt), ranking_num_predict(selection_count, True)
-        )
-        if estimate <= RANKING_NUM_CTX or len(pool) <= 1:
-            log(
-                f"Final pool token estimate: {estimate} of {RANKING_NUM_CTX} "
-                f"with {len(pool)} candidates."
-            )
-            return pool
-        weakest = min(range(len(pool)), key=lambda index: pool[index][1])
-        pool.pop(weakest)
-
-
 def salvage_selections(text: str) -> dict[str, Any] | None:
     """Recover every complete object from a truncated "selections" array.
 
@@ -2512,19 +2469,6 @@ def ranked_windows_from_result(
     return ranked
 
 
-def ranked_window_ids(
-    ranked_windows: list[tuple[CandidateWindow, int, str]],
-    valid_windows: list[CandidateWindow],
-) -> set[str]:
-    """Resolve ranked objects back to the ranker's stable prompt IDs."""
-
-    ids = set()
-    for index, window in enumerate(valid_windows, start=1):
-        if any(window == ranked[0] for ranked in ranked_windows):
-            ids.add(f"W{index:03d}")
-    return ids
-
-
 def select_distinct_ranked_windows(
     ranked_windows: list[tuple[CandidateWindow, int, str]],
     target_clip_count: int,
@@ -3304,75 +3248,6 @@ def coerce_int(value: Any, minimum: int | None = None, maximum: int | None = Non
     return number
 
 
-def normalize_copyright_risk(risk: Any) -> dict[str, str]:
-    if not isinstance(risk, dict):
-        risk = {"level": "", "notes": str(risk or "")}
-
-    level = str(risk.get("level", "")).strip().lower()
-    notes = str(risk.get("notes", "")).strip()
-    copyrighted_source = str(risk.get("copyrighted_source_footage_audio", "")).strip()
-    original_commentary = str(risk.get("original_commentary", "")).strip()
-    transformative_editing = str(risk.get("transformative_editing", "")).strip()
-    monetization_concerns = str(risk.get("reused_content_monetization_concerns", "")).strip()
-    normalized_level = level if level in {"low", "medium", "high"} else "medium"
-    combined_risk_text = " ".join(
-        [
-            notes,
-            copyrighted_source,
-            original_commentary,
-            transformative_editing,
-            monetization_concerns,
-        ]
-    )
-    lower_notes = combined_risk_text.lower()
-
-    unsafe_claims = (
-        "not copyrighted",
-        "no copyright",
-        "not trademarked",
-        "safe to publish",
-        "free to use",
-        "public domain",
-        "automatically makes",
-        "guarantees monetization",
-    )
-    ownership_signals = (
-        "user-owned",
-        "user owned",
-        "original recording",
-        "original user footage",
-        "created by the uploader",
-    )
-
-    has_unsafe_claim = any(phrase in lower_notes for phrase in unsafe_claims)
-    has_ownership_signal = any(phrase in lower_notes for phrase in ownership_signals)
-    if has_unsafe_claim or (normalized_level == "low" and not has_ownership_signal):
-        normalized_level = "medium"
-        notes = (
-            "Potential reused-content/copyright risk because the recommendation relies on source dialogue. "
-            "Human review is required; keep excerpts limited and add original commentary, context, or critique."
-        )
-        copyrighted_source = copyrighted_source or "Source footage/audio may be copyrighted unless the user owns or licensed it."
-        original_commentary = original_commentary or "Original narration can add context or critique, but it does not automatically clear rights."
-        transformative_editing = transformative_editing or "Transformative edits may help the creative framing, but they do not guarantee legal safety."
-        monetization_concerns = monetization_concerns or "YouTube reused-content monetization review may still be a concern."
-    elif not notes:
-        notes = "Human review is required before publishing."
-
-    return {
-        "level": normalized_level,
-        "copyrighted_source_footage_audio": copyrighted_source
-        or "Unknown ownership status; verify rights before publishing.",
-        "original_commentary": original_commentary
-        or "Original commentary should add context, interpretation, critique, humor, or explanation.",
-        "transformative_editing": transformative_editing
-        or "Editing should create a new presentation instead of reposting raw source material.",
-        "reused_content_monetization_concerns": monetization_concerns
-        or "Monetization may be affected if the Short relies heavily on reused footage or audio.",
-        "notes": notes,
-    }
-
-
 def round_duration(value: float) -> float:
     rounded = round(value, 3)
     return int(rounded) if rounded.is_integer() else rounded
@@ -3443,29 +3318,6 @@ def make_specific_hook(analysis: dict[str, Any], candidate: dict[str, Any] | Non
     if topic:
         return f"A focused short about {topic}"
     return "Grounded transcript moment"
-
-
-def extract_hook_subject(text: str) -> str:
-    stopwords = {
-        "One",
-        "What",
-        "Which",
-        "Man",
-        "Look",
-        "Like",
-        "Everything",
-        "Imagine",
-        "Wait",
-        "Find",
-        "They",
-        "Yeah",
-        "Wow",
-    }
-    matches = re.findall(r"\b[A-Z][A-Za-z0-9']+(?:\s+[A-Z][A-Za-z0-9']+){0,3}\b", text)
-    candidates = [match.strip() for match in matches if match.split()[0] not in stopwords]
-    if not candidates:
-        return ""
-    return max(candidates, key=lambda item: (len(item.split()), len(item)))
 
 
 def find_matching_window(

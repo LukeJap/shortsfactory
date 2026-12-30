@@ -34,17 +34,6 @@ from ..settings_keys import (
 
 class SettingsMixin:
 
-    def quality_changed(
-        self,
-        value: str,
-    ):
-
-        self.image_quality = str(
-            value
-            or "BALANCED"
-        ).upper()
-
-
     def transcription_quality_changed(
         self,
         value: str,
@@ -100,11 +89,6 @@ class SettingsMixin:
         """
 
         return DEFAULT_ENERGY
-
-
-    def current_auto_cuts_enabled(self) -> bool:
-
-        return self.current_auto_cut_aggression() > 0
 
 
     def current_filters_enabled(self) -> bool:

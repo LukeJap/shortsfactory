@@ -315,17 +315,6 @@ class AIClipHunterMixin:
         self.open_clip_edits_for_selection()
         self.refresh_editor_asset_timeline()
 
-        if hasattr(
-            self,
-            "plan_visuals_button",
-        ):
-            self.plan_visuals_button.setEnabled(
-                bool(
-                    self.source_transcript_segments
-                    and self.end_ms > self.start_ms
-                )
-            )
-
         self.seek_video(
             start_ms
         )

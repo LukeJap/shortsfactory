@@ -32,17 +32,8 @@ from safe_io import write_text_atomic
 
 AUDIO_DUCK_PLAN_SCHEMA_VERSION = 1
 
-# Tunable ranges from SHORTSFACTORY_AI_RECAP_TRACK_B_MEDIA_EDITOR.md's B5.
-# Legacy callers can still specify a linear voiceover gain in this range.
-# The Recap render path now uses a dB-normalized narration gain instead so
-# the final limiter, rather than a <= 1.0 planning clamp, protects the mix.
-VOICEOVER_GAIN_RANGE = (0.85, 1.00)
 NARRATION_GAIN_DB_RANGE = (-12.0, 12.0)
-SOURCE_DUCKED_GAIN_RANGE = (0.0, 0.30)
-DUCK_ATTACK_SECONDS_RANGE = (0.10, 0.20)
-DUCK_RELEASE_SECONDS_RANGE = (0.10, 0.25)
 
-DEFAULT_VOICEOVER_GAIN = 0.95
 DEFAULT_NARRATION_GAIN_DB = 4.0
 DEFAULT_SOURCE_DUCKED_GAIN = 0.0
 DEFAULT_SOURCE_RESTORED_GAIN = 1.0

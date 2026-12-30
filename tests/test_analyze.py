@@ -1323,17 +1323,7 @@ def test_band_quota_returns_two_clips_of_45s_or_longer_when_pool_allows():
     assert sum(1 for w, _s, _r in selected if w.duration_seconds < 30) <= 2
 
 
-def test_pool_guard_shrinks_candidates_and_never_raises_num_ctx(monkeypatch):
-    transcript = analyze.TranscriptData(text="Source", segments=[])
-    long_text = "word " * 400
-    pool = [(_window(i * 60, i * 60 + 60, long_text), 90 - i, "") for i in range(26)]
-
-    monkeypatch.setattr(analyze, "RANKING_NUM_CTX", 5000)
-
-    kept = analyze.shrink_pool_to_context(transcript, pool, 10)
-
-    assert 0 < len(kept) < len(pool)
-    assert min(score for _w, score, _r in kept) > min(score for _w, score, _r in pool)
+def test_the_ai_is_never_asked_for_more_memory_than_the_limit():
     assert analyze.ranking_num_ctx(10_000_000, 5_000) == 8192
 
 

@@ -52,7 +52,6 @@ TRANSCRIPT_CORRECTIONS_PATH = OUTPUT_DIR / "transcript_corrections.json"
 # recap_sequence.json and reads the first four as authoritative input.
 RECAP_DIR = OUTPUT_DIR / "recap"
 EPISODE_IDENTITY_PATH = RECAP_DIR / "episode_identity.json"
-EPISODE_RESEARCH_DOSSIER_PATH = RECAP_DIR / "episode_research_dossier.json"
 VERIFIED_STORY_MAP_PATH = RECAP_DIR / "verified_story_map.json"
 RECAP_SCRIPT_PATH = RECAP_DIR / "recap_script.json"
 RECAP_SEQUENCE_PATH = RECAP_DIR / "recap_sequence.json"

@@ -10,7 +10,6 @@ from recap_media.caption_alignment import (
     probable_dropped_words,
     tokenize_narration_text,
     write_narration_captions,
-    write_narration_captions_ass_file,
 )
 from recap_media.loader import RecapInputError
 
@@ -428,7 +427,7 @@ def test_ass_dialogue_lines_escape_special_characters():
 
 
 # ============================================================
-# build_narration_captions_ass_content / write_narration_captions_ass_file
+# build_narration_captions_ass_content
 # ============================================================
 
 def test_ass_content_has_valid_header_sections():
@@ -543,19 +542,6 @@ def test_ass_content_anchors_to_content_rect_with_portrait_plan():
     expected_margin = (1920 - (555 + 810)) + 40
     assert f",70,70,{expected_margin},1" in content
     assert expected_margin != 250
-
-
-def test_write_narration_captions_ass_file(tmp_path):
-    narration_captions = build_narration_captions(
-        [{"segment_id": "VO_001", "text": "Hi", "presentation_hint": "narration_over_source"}],
-        recognized_words_by_segment={"VO_001": [_recognized("Hi", 0.0, 0.5)]},
-    )
-    path = tmp_path / "narration.ass"
-    write_narration_captions_ass_file(
-        narration_captions, [{"id": "VO_001", "start": 0.0, "active": True}], path
-    )
-    assert path.exists()
-    assert "[Events]" in path.read_text(encoding="utf-8")
 
 
 # ============================================================

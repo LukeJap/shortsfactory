@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 from typing import Any
 from pipeline_paths import WORK_DIR
-from safe_io import write_text_atomic
+from safe_io import read_json_or_empty as load_json, write_text_atomic
 
 try:
     from .visual_emphasis import (
@@ -120,35 +120,6 @@ def clean_word(value: str) -> str:
             if character.isalpha()
             or character == "'"
         )
-    )
-
-
-def load_json(
-    path: Path,
-) -> dict[str, Any]:
-
-    try:
-
-        data = json.loads(
-            path.read_text(
-                encoding="utf-8"
-            )
-        )
-
-    except (
-        OSError,
-        json.JSONDecodeError,
-    ):
-
-        return {}
-
-    return (
-        data
-        if isinstance(
-            data,
-            dict,
-        )
-        else {}
     )
 
 

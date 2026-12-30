@@ -12,6 +12,8 @@ import json
 import os
 import sys
 from pathlib import Path
+
+from safe_io import read_json_required as load_json
 from typing import Any
 
 import requests
@@ -89,20 +91,6 @@ def semantic_ai_preflight_warning() -> str | None:
         return str(exc)
 
     return None
-
-
-def load_json(path: Path) -> dict[str, Any]:
-
-    if not path.exists():
-        raise FileNotFoundError(
-            f"File not found: {path}"
-        )
-
-    with path.open(
-        "r",
-        encoding="utf-8",
-    ) as f:
-        return json.load(f)
 
 
 def call_ollama(
@@ -1010,7 +998,7 @@ def main() -> int:
 
     print()
     print(
-        f"Plan saved to:"
+        "Plan saved to:"
     )
 
     print(

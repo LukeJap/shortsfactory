@@ -99,10 +99,6 @@ def _events_in_final_timeline(
     ]
 
 
-def _events_in_base_timeline(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [_convert_event_times(event, recap_final_to_base_time) for event in events]
-
-
 def recap_timeline_blocks(
     sequence: dict[str, Any],
     recap_script: dict[str, Any] | None = None,
@@ -269,24 +265,6 @@ def recap_base_timeline_words(
                 )
 
     return sorted(words, key=lambda item: (item["start"], item["end"]))
-
-
-def recap_final_timeline_words(
-    sequence: dict[str, Any],
-    narration_captions: dict[str, Any],
-    *,
-    playback_speed: float = RECAP_PLAYBACK_SPEED,
-) -> list[dict[str, Any]]:
-    """Caption words mapped onto the authoritative final Recap timeline."""
-
-    return [
-        {
-            **word,
-            "start": recap_base_to_final_time(_as_float(word.get("start")), playback_speed),
-            "end": recap_base_to_final_time(_as_float(word.get("end")), playback_speed),
-        }
-        for word in recap_base_timeline_words(sequence, narration_captions)
-    ]
 
 
 def _base_source_audio_insert_windows(sequence: dict[str, Any]) -> list[tuple[float, float]]:

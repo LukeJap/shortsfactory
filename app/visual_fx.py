@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from pipeline_paths import WORK_DIR
-from safe_io import write_text_atomic
+from safe_io import read_json_or_empty as load_json, write_text_atomic
 
 try:
     from .visual_emphasis import (
@@ -265,32 +265,6 @@ LEGACY_EFFECT_ALIASES = {
 }
 
 
-def load_json(
-    path: Path,
-) -> dict[str, Any]:
-
-    try:
-        data = json.loads(
-            path.read_text(
-                encoding="utf-8",
-            )
-        )
-    except (
-        OSError,
-        json.JSONDecodeError,
-    ):
-        return {}
-
-    return (
-        data
-        if isinstance(
-            data,
-            dict,
-        )
-        else {}
-    )
-
-
 def clean_alpha(
     value: str,
 ) -> str:
@@ -300,40 +274,6 @@ def clean_alpha(
         "",
         value,
     ).lower()
-
-
-def parse_word_time(
-    word: dict[str, Any],
-) -> tuple[float, float] | None:
-
-    try:
-        start = float(
-            word.get(
-                "start",
-                0.0,
-            )
-            or 0.0
-        )
-        end = float(
-            word.get(
-                "end",
-                start,
-            )
-            or start
-        )
-    except (
-        TypeError,
-        ValueError,
-    ):
-        return None
-
-    if end <= start:
-        end = start + 0.16
-
-    return (
-        start,
-        end,
-    )
 
 
 def effect_for_word(
@@ -1502,24 +1442,6 @@ def expand_moments_to_events(
     )
 
     return events
-
-
-def build_fx_events(
-    words: list[dict[str, Any]],
-    energy: str,
-    visual_fx_strength: int | None = None,
-) -> list[dict[str, Any]]:
-
-    moments, _curve = build_semantic_moments(
-        words,
-        energy,
-        visual_fx_strength,
-    )
-    return expand_moments_to_events(
-        moments,
-        energy,
-        visual_fx_strength,
-    )
 
 
 def coerce_fx_intensity(

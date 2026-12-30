@@ -220,7 +220,7 @@ def test_autocuts_and_filters_use_zero_valued_sliders_as_the_only_off_state():
         window.auto_cut_aggression_changed(0)
         window.fx_intensity_changed(0)
 
-        assert window.current_auto_cuts_enabled() is False
+        assert window.current_auto_cut_aggression() == 0
         assert window.current_filters_enabled() is False
     finally:
         _close(app, window)

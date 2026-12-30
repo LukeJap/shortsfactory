@@ -402,17 +402,6 @@ class TranscriptMixin:
         self.update_transcript_panel()
         self.refresh_transcript_timeline_overlays()
 
-        if hasattr(
-            self,
-            "plan_visuals_button",
-        ):
-            self.plan_visuals_button.setEnabled(
-                bool(
-                    self.source_transcript_segments
-                    and self.end_ms > self.start_ms
-                )
-            )
-
 
     def update_transcript_panel(self):
 
@@ -1127,46 +1116,6 @@ class TranscriptMixin:
         self.manual_cut_segments.discard(
             segment_key
         )
-
-        self.save_manual_edit_plan()
-        self.save_transcript_corrections()
-        self.update_transcript_panel()
-        self.refresh_transcript_timeline_overlays()
-        self.refresh_transcript_timeline_overlays()
-
-
-    def toggle_transcript_item_cut(
-        self,
-        item: QListWidgetItem,
-    ):
-
-        start_ms = item.data(
-            Qt.ItemDataRole.UserRole
-        )
-
-        end_ms = item.data(
-            Qt.ItemDataRole.UserRole + 1
-        )
-
-        try:
-            segment_key = (
-                int(start_ms),
-                int(end_ms),
-            )
-        except (TypeError, ValueError):
-            return
-
-        if segment_key in self.manual_cut_segments:
-
-            self.manual_cut_segments.discard(
-                segment_key
-            )
-
-        else:
-
-            self.manual_cut_segments.add(
-                segment_key
-            )
 
         self.save_manual_edit_plan()
         self.save_transcript_corrections()

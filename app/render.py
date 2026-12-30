@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 from pipeline_paths import WORK_DIR
-from safe_io import write_text_atomic
+from safe_io import read_json_required as load_json, write_text_atomic
 
 try:
     from .visual_emphasis import (
@@ -377,24 +377,6 @@ def write_semantic_fallback_plan(
         )
         + "\n",
     )
-
-
-def load_json(
-    path: Path,
-) -> dict:
-
-    if not path.exists():
-
-        raise FileNotFoundError(
-            f"File not found: {path}"
-        )
-
-    with path.open(
-        "r",
-        encoding="utf-8",
-    ) as f:
-
-        return json.load(f)
 
 
 def component_target_for(

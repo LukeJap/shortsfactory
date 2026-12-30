@@ -25,7 +25,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 from pipeline_paths import WORK_DIR
-from safe_io import write_text_atomic
+from safe_io import read_json_or_empty as read_json, write_text_atomic
 
 try:
     from .editor_asset_plan import (
@@ -538,25 +538,6 @@ WORD_RE = re.compile(
     r"[a-z0-9]+",
     re.IGNORECASE,
 )
-
-
-def read_json(
-    path: Path,
-) -> dict[str, Any]:
-
-    try:
-        data = json.loads(
-            path.read_text(
-                encoding="utf-8",
-            )
-        )
-    except (
-        OSError,
-        json.JSONDecodeError,
-    ):
-        return {}
-
-    return data if isinstance(data, dict) else {}
 
 
 def write_plan(

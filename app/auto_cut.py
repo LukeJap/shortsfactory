@@ -24,6 +24,8 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+
+from safe_io import read_json_required as load_json
 from pipeline_paths import WORK_DIR
 
 try:
@@ -85,16 +87,6 @@ def run(command: list[str]) -> None:
         raise RuntimeError(
             f"FFmpeg failed with exit code {result.returncode}"
         )
-
-
-def load_json(path: Path) -> dict:
-    if not path.exists():
-        raise FileNotFoundError(
-            f"File not found: {path}"
-        )
-
-    with path.open("r", encoding="utf-8") as f:
-        return json.load(f)
 
 
 def get_video_duration(path: Path) -> float:

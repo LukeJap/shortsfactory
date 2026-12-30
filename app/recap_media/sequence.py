@@ -1166,15 +1166,6 @@ DIALOGUE_INSERT_SCORE_THRESHOLD = SOURCE_AUDIO_INSERT_SCORE_FLOOR
 DIALOGUE_INSERT_MAX_FRACTION = 0.4
 
 
-def _collect_used_ranges(sequence: dict[str, Any]) -> set[tuple[float, float]]:
-
-    used: set[tuple[float, float]] = set()
-    for segment in sequence["segments"]:
-        for shot in segment["shots"]:
-            used.add((round(shot["start"], 2), round(shot["end"], 2)))
-    return used
-
-
 def _insert_dialogue_shot(
     shots: list[dict[str, Any]],
     insert_shot: dict[str, Any],

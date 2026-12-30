@@ -11,7 +11,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
-from safe_io import write_text_atomic
+from safe_io import read_json_or_empty as load_json, write_text_atomic
 
 try:
     from .pipeline_paths import (
@@ -32,26 +32,6 @@ except ImportError:
 
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def load_json(path: Path) -> dict[str, Any]:
-
-    try:
-        data = json.loads(
-            path.read_text(
-                encoding="utf-8"
-            )
-        )
-    except (
-        OSError,
-        json.JSONDecodeError,
-    ):
-        return {}
-
-    return data if isinstance(
-        data,
-        dict,
-    ) else {}
 
 
 def corrected_tokens(text: str) -> list[str]:
