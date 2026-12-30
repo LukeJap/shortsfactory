@@ -221,6 +221,28 @@ class ProjectMixin:
         self.refresh_editor_asset_timeline()
         return True
 
+    def open_clip_edits_for_selection(self):
+        """Bring back the selected clip's edits, or start it with none.
+
+        Either way the plan and the undo steps belong to the clip on screen
+        from the moment it is selected, not only after its first edit. Nothing
+        is written for a clip that is only looked at.
+        """
+        if not self.project_applies() or self.end_ms <= self.start_ms:
+            return
+        if self.editor_asset_context_matches_current_selection():
+            return
+        if not self.restore_clip_edits_for_selection():
+            self.editor_asset_plan.pop("edit_id", None)
+            self.editor_asset_plan = set_editor_plan_context(
+                self.editor_asset_plan,
+                self.video_path,
+                self.start_ms / 1000,
+                self.end_ms / 1000,
+                clear_clips_on_change=True,
+            )
+            self.clear_edit_history()
+
     def restore_project_view(self):
         """Second half of opening a project: needs the media's duration."""
         if not self.project_view_pending or not self.project_applies():
@@ -264,7 +286,7 @@ class ProjectMixin:
         self.timeline.set_selected_suggestion(index)
         self.refresh_clip_card_selection(index)
         self.update_selection_label()
-        self.restore_clip_edits_for_selection()
+        self.open_clip_edits_for_selection()
         self.refresh_editor_asset_timeline()
         self.preview_prime_position_ms = start_ms
         self.timeline.setValue(start_ms)
@@ -482,9 +504,11 @@ class ProjectMixin:
             self.selected_timeline_item_kind = None
             self.selected_timeline_item_id = None
             self.save_editor_asset_plan_state()
-            if self.manual_cut_segments != state["cuts"]:
+            cuts_changed = self.manual_cut_segments != state["cuts"]
+            if cuts_changed:
                 self.manual_cut_segments = set(state["cuts"])
                 self.save_manual_edit_plan()
+            if cuts_changed or untrim:
                 self.update_transcript_panel()
                 self.refresh_transcript_timeline_overlays()
             if hasattr(self, "load_persistent_title_state"):

@@ -420,3 +420,49 @@ def test_a_title_survives_a_trim(make_window, episode):
     _add_emoji(window, "a", 12.0)
     assert window.persistent_title_input.text() == "Keep me"
     assert "Keep me" in json.dumps(window.editor_asset_plan)
+
+
+def test_undo_on_an_untouched_clip_leaves_the_last_clip_alone(make_window, episode):
+    window = make_window()
+    _open(window, episode)
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    _add_emoji(window, "a", 12.0)
+    _trim_end(window, 45_000, 50_000)
+    window.select_ai_suggestion(2, 100_000, 140_000, 70)
+    for _ in range(3):
+        window.undo_edit()
+    assert (window.start_ms, window.end_ms) == (100_000, 140_000)
+    window.select_ai_suggestion(1, 10_000, 50_000, 80)
+    assert _emoji(window.editor_asset_plan) == ["a"]
+
+
+def test_a_trim_before_any_effects_is_undone_and_reopened(make_window, episode):
+    window = make_window()
+    _open(window, episode)
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    window.persistent_title_input.setText("Keep me")
+    window.manual_cut_segments = {(20_000, 21_000)}
+    window.save_manual_edit_plan()
+    _trim_end(window, 45_000, 50_000)
+    window.undo_edit()
+    assert (window.start_ms, window.end_ms) == (10_000, 40_000)
+    assert window.manual_cut_segments == {(20_000, 21_000)}
+    assert window.persistent_title_input.text() == "Keep me"
+    window.redo_edit()
+    assert window.end_ms == 50_000
+    window.close()
+
+    again = make_window()
+    _open(again, episode)
+    assert (again.start_ms, again.end_ms) == (10_000, 50_000)
+    assert again.manual_cut_segments == {(20_000, 21_000)}
+    assert again.persistent_title_input.text() == "Keep me"
+
+
+def test_a_trim_with_no_edits_at_all_can_be_undone(make_window, episode):
+    window = make_window()
+    _open(window, episode)
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    _trim_end(window, 45_000, 50_000)
+    window.undo_edit()
+    assert (window.start_ms, window.end_ms) == (10_000, 40_000)

@@ -358,7 +358,7 @@ class AIClipHunterMixin:
         self.update_selection_label()
         self.selected_sfx_clip_id = None
         self.selected_emoji_clip_id = None
-        self.restore_clip_edits_for_selection()
+        self.open_clip_edits_for_selection()
         self.refresh_editor_asset_timeline()
 
         if hasattr(
@@ -824,7 +824,7 @@ class AIClipHunterMixin:
         self.update_selection_label()
         self.selected_sfx_clip_id = None
         self.selected_emoji_clip_id = None
-        self.restore_clip_edits_for_selection()
+        self.open_clip_edits_for_selection()
         self.refresh_editor_asset_timeline()
 
         if seek:

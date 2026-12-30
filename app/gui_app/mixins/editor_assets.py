@@ -134,10 +134,6 @@ class EditorAssetsMixin:
         if (
             not self.video_path
             or self.end_ms <= self.start_ms
-            or not self.editor_asset_plan.get(
-                "clips",
-                [],
-            )
         ):
             return
 

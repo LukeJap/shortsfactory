@@ -3117,6 +3117,8 @@ class ShortsFactoryWindow(
 
         self.shutdown_batch_clips()
         self.save_project_now()
+        self.player.pause()
+        self.stop_standard_pitch_preview()
         self.scrub_audio.shutdown()
         self.sfx_preview.shutdown()
         self.save_layout_settings()

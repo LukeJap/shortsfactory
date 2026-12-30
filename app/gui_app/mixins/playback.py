@@ -1041,10 +1041,6 @@ class PlaybackMixin:
 
         preserve_editor_assets = bool(
             self.editor_asset_context_matches_current_selection()
-            and self.editor_asset_plan.get(
-                "clips",
-                [],
-            )
             and (
                 getattr(
                     self.timeline,
@@ -1141,7 +1137,7 @@ class PlaybackMixin:
         self.selected_sfx_clip_id = None
         self.selected_emoji_clip_id = None
         if target_position is None:
-            self.restore_clip_edits_for_selection()
+            self.open_clip_edits_for_selection()
         self.refresh_editor_asset_timeline()
 
 
@@ -1149,10 +1145,6 @@ class PlaybackMixin:
 
         preserve_editor_assets = bool(
             self.editor_asset_context_matches_current_selection()
-            and self.editor_asset_plan.get(
-                "clips",
-                [],
-            )
         )
 
         self.timeline.set_selected_suggestion(
@@ -1191,16 +1183,13 @@ class PlaybackMixin:
         else:
             self.selected_sfx_clip_id = None
             self.selected_emoji_clip_id = None
+            self.open_clip_edits_for_selection()
             self.refresh_editor_asset_timeline()
 
     def set_end(self):
 
         preserve_editor_assets = bool(
             self.editor_asset_context_matches_current_selection()
-            and self.editor_asset_plan.get(
-                "clips",
-                [],
-            )
         )
 
         self.timeline.set_selected_suggestion(
@@ -1234,6 +1223,7 @@ class PlaybackMixin:
         else:
             self.selected_sfx_clip_id = None
             self.selected_emoji_clip_id = None
+            self.open_clip_edits_for_selection()
             self.refresh_editor_asset_timeline()
 
     def update_selection_label(self):
