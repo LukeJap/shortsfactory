@@ -266,9 +266,8 @@ class BatchClipsDialog(QDialog):
             text += "."
             if 0 < result["total"] < self._asked_for:
                 text += (
-                    f" This episode only had {result['total']} good moments that don't "
-                    "overlap." if result["total"] > 1
-                    else " This episode only had one good moment."
+                    f" Only {counted(result['total'], 'good moment')} turned up this time "
+                    "without overlapping. Another go can find different ones."
                 )
             text += f"\n{result['out_dir']}"
         elif status == "cancelled":
