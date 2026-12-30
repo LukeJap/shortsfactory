@@ -2,11 +2,18 @@
 from __future__ import annotations
 
 import itertools
+import json
+from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from editor_asset_plan import clips_of_kind, load_editor_asset_plan, upsert_clip
+from editor_asset_plan import (
+    clips_of_kind,
+    load_editor_asset_plan,
+    save_editor_asset_plan,
+    upsert_clip,
+)
 from gui_app.main_window import ShortsFactoryWindow
 
 DURATION_MS = 600_000
@@ -209,3 +216,160 @@ def test_sound_recovery_gives_up_instead_of_looping(make_window):
     assert not window._audio_recovery_timer.isActive()
     window.audio_devices_changed()  # a real change always gets a fresh try
     assert window._audio_recovery_timer.isActive()
+
+
+# ------------------------------------------- races and long gestures
+
+
+def _sfx(clip_id, start, **extra):
+    return {"id": clip_id, "kind": "SFX", "start": start, "end": start + 0.5, "duration": 0.5,
+            "active": True, "asset_path": "", **extra}
+
+
+def _add_sfx(window, clip_id, start):
+    window.ensure_current_editor_asset_context(clear_on_change=True)
+    window.editor_asset_plan = upsert_clip(window.editor_asset_plan, _sfx(clip_id, start))
+    window.save_editor_asset_plan_state()
+
+
+def _sfx_ids(plan):
+    return [clip["id"] for clip in clips_of_kind(plan, "SFX", active_only=True)]
+
+
+def test_one_long_drag_is_one_undo_step(make_window, episode):
+    window = make_window()
+    _open(window, episode)
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    _add_sfx(window, "s", 12.0)
+    window.timeline.dragging_asset_clip = True
+    for step in range(60):
+        window.editor_asset_clip_changed("SFX", _sfx("s", 12.0 + step / 10))
+    window.timeline.dragging_asset_clip = False
+    window.editor_asset_clip_changed("SFX", _sfx("s", 17.9))
+    window.undo_edit()
+    assert clips_of_kind(window.editor_asset_plan, "SFX")[0]["start"] == 12.0
+    # The step before the drag is still there.
+    window.undo_edit()
+    assert _sfx_ids(window.editor_asset_plan) == []
+
+
+def test_two_drags_are_two_undo_steps(make_window, episode):
+    window = make_window()
+    _open(window, episode)
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    _add_sfx(window, "s", 12.0)
+    for first in (20.0, 30.0):
+        window.timeline.dragging_asset_clip = True
+        for step in range(5):
+            window.editor_asset_clip_changed("SFX", _sfx("s", first + step))
+        window.timeline.dragging_asset_clip = False
+        window.editor_asset_clip_changed("SFX", _sfx("s", first + 4))
+    window.undo_edit()
+    assert clips_of_kind(window.editor_asset_plan, "SFX")[0]["start"] == 24.0
+
+
+def test_undo_while_typing_leaves_the_timeline_alone(make_window, episode, monkeypatch):
+    window = make_window()
+    _open(window, episode)
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    _add_sfx(window, "s", 12.0)
+    monkeypatch.setattr(QApplication, "focusWidget", lambda: window.persistent_title_input)
+    window.persistent_title_input.setText("")
+    window.persistent_title_input.insert("typed")
+    window.undo_edit()
+    assert window.persistent_title_input.text() == ""
+    assert _sfx_ids(window.editor_asset_plan) == ["s"]
+
+
+@pytest.mark.parametrize("kind", ["SFX", "EMOJI"])
+def test_a_generator_result_goes_to_the_clip_it_was_started_for(
+    make_window, episode, tmp_path, monkeypatch, kind
+):
+    window = make_window()
+    _open(window, episode)
+    process = window.sfx_process if kind == "SFX" else window.emoji_generate_process
+    started = []
+    monkeypatch.setattr(process, "start", lambda _exe, args: started.append(args))
+    transcript = tmp_path / "words.json"
+    transcript.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(window, "editor_asset_generation_transcript_path", lambda: transcript)
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    (window.generate_sfx if kind == "SFX" else window.generate_emoji)()
+    window.select_ai_suggestion(2, 100_000, 140_000, 70)
+    _add_sfx(window, "mine", 105.0)
+
+    # The generator finishes, writing to the plan path it was given.
+    path = Path(started[0][started[0].index("--editor-plan-path") + 1])
+    result = load_editor_asset_plan(path)
+    result = upsert_clip(result, {**_sfx("generated", 12.0), "kind": kind})
+    save_editor_asset_plan(result, path)
+    finished = window.sfx_finished if kind == "SFX" else window.emoji_generate_finished
+    finished(0, None)
+
+    assert _sfx_ids(window.editor_asset_plan) == ["mine"]
+    assert _emoji(window.editor_asset_plan) == []
+    assert _sfx_ids(load_editor_asset_plan()) == ["mine"]
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    ids = [clip["id"] for clip in clips_of_kind(window.editor_asset_plan, kind, active_only=True)]
+    assert ids == ["generated"]
+
+
+def test_found_clips_go_to_the_episode_that_was_searched(make_window, episode, tmp_path, monkeypatch):
+    from gui_app.mixins import ai_clip_hunter
+
+    other = tmp_path / "other.mp4"
+    other.write_bytes(b"y" * next(_SIZES))
+    window = make_window()
+    _open(window, episode)
+    monkeypatch.setattr(window.analysis_process, "start", lambda *_args: None)
+    window.start_clip_analyzer()
+    _open(window, other)
+    analysis = {"candidate_clips": [
+        {"start_timestamp": "00:01:00", "end_timestamp": "00:01:40", "score": 90, "title": "One"}
+    ]}
+    (ai_clip_hunter.WORK_DIR / "analysis.json").write_text(
+        json.dumps({"analysis": analysis}), encoding="utf-8")
+    window.analysis_finished(0, None)
+    assert window.ai_candidates == []
+    _open(window, episode)
+    assert len(window.ai_candidates) == 1
+
+
+def test_a_reopened_clip_shows_its_own_first_frame(make_window, episode, monkeypatch):
+    window = make_window()
+    _open(window, episode)
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    window.close()
+    again = make_window()
+    again.load_video(episode)
+    assert again.preview_prime_position_ms == 0
+    again.duration_changed(DURATION_MS)
+    assert again.preview_prime_position_ms == 10_000
+
+
+def test_copy_and_paste_puts_a_new_clip_at_the_playhead(make_window, episode, monkeypatch):
+    window = make_window()
+    _open(window, episode)
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    window.paste_clip()  # nothing copied yet: a no-op
+    _add_sfx(window, "s", 12.0)
+    window.selected_sfx_clip_id = "s"
+    window.copy_selected_clip()
+    window.selected_sfx_clip_id = None
+    monkeypatch.setattr(window, "paste_position_ms", lambda: 20_000)
+    window.paste_clip()
+    window.paste_clip()
+    clips = clips_of_kind(window.editor_asset_plan, "SFX", active_only=True)
+    assert len({clip["id"] for clip in clips}) == 3
+    assert [(clip["start"], clip["end"]) for clip in clips[1:]] == [(20.0, 20.5)] * 2
+    assert window.selected_sfx_clip_id == clips[-1]["id"] or window.selected_sfx_clip_id in {
+        clip["id"] for clip in clips[1:]}
+    window.undo_edit()
+    assert len(_sfx_ids(window.editor_asset_plan)) == 2
+    monkeypatch.setattr(window, "paste_position_ms", lambda: 39_900)
+    window.paste_clip()
+    assert max(c["end"] for c in clips_of_kind(window.editor_asset_plan, "SFX", active_only=True)) == 40.0
+    monkeypatch.setattr(window, "paste_position_ms", lambda: 50_000)
+    before = len(_sfx_ids(window.editor_asset_plan))
+    window.paste_clip()
+    assert len(_sfx_ids(window.editor_asset_plan)) == before

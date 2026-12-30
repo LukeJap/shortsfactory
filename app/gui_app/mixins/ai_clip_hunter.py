@@ -25,6 +25,7 @@ from ..helpers import (
     timestamp_to_seconds,
     transcript_excerpt,
 )
+import project_store
 from pipeline_paths import WORK_DIR
 
 
@@ -540,6 +541,7 @@ class AIClipHunterMixin:
         self.analysis_stage = (
             "transcribe"
         )
+        self.analysis_source = self.video_path
 
         self.analysis_process.start(
             sys.executable,
@@ -579,6 +581,7 @@ class AIClipHunterMixin:
         self.analysis_stage = (
             "analyze"
         )
+        self.analysis_source = self.video_path
 
         source_duration_ms = max(
             0,
@@ -656,7 +659,7 @@ class AIClipHunterMixin:
         )
 
 
-    def show_clip_suggestions(self, analysis: dict):
+    def show_clip_suggestions(self, analysis: dict, *, seek: bool = True):
 
         candidates = analysis.get(
             "candidate_clips",
@@ -821,9 +824,33 @@ class AIClipHunterMixin:
         self.restore_clip_edits_for_selection()
         self.refresh_editor_asset_timeline()
 
-        self.seek_video(
-            best_start
-        )
+        if seek:
+            self.seek_video(
+                best_start
+            )
+
+
+    def finish_analysis_for_another_source(self):
+        """Another episode was opened while clips were being found: keep the
+        result with the episode it belongs to and leave this one alone."""
+
+        stage, self.analysis_stage = self.analysis_stage, None
+        self.find_clips_button.setEnabled(self.video_path is not None)
+        self.find_clips_button.setText("✦ Find Best Clips")
+        self.generate_button.setEnabled(self.video_path is not None)
+        name = self.analysis_source.name
+        if stage != "analyze":
+            self.render_log.append(f"Clip search for {name} stopped: another video was opened.")
+            return
+        try:
+            data = json.loads((WORK_DIR / "analysis.json").read_text(encoding="utf-8"))
+            project = project_store.load_project(self.analysis_source)
+            project["analysis"] = data.get("analysis", data)
+            project_store.save_project(project)
+        except (OSError, ValueError) as exc:
+            self.render_log.append(f"Could not keep the clips found for {name}: {exc}")
+            return
+        self.render_log.append(f"Clips are ready for {name}. Open it again to see them.")
 
 
     def analysis_finished(
@@ -860,6 +887,10 @@ class AIClipHunterMixin:
                 f"✕ CLIP DISCOVERY FAILED (exit code {exit_code})"
             )
 
+            return
+
+        if self.analysis_source != self.video_path:
+            self.finish_analysis_for_another_source()
             return
 
         if self.analysis_stage == "transcribe":

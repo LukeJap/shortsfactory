@@ -225,6 +225,7 @@ class PlaybackMixin:
             self.ensure_preview_playable,
         )
 
+        self.preview_prime_position_ms = 0
         self.start_ms = 0
         self.end_ms = 0
 
@@ -332,7 +333,7 @@ class PlaybackMixin:
             # position unconditionally made pausing jump back to the start
             # on macOS.
             self.player.setPosition(
-                0
+                getattr(self, "preview_prime_position_ms", 0)
             )
             self.paused_seek_refresh_pending = True
             self.audio_output.setMuted(

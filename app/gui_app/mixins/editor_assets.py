@@ -1665,6 +1665,7 @@ class EditorAssetsMixin:
         plan_path, source_video, selection_start, selection_end, time_basis = (
             self.editor_asset_generation_context()
         )
+        plan_path = self.begin_plan_job("SFX", plan_path)
         transcript_path = self.editor_asset_generation_transcript_path()
         self.save_render_settings()
         self.generate_sfx_button.setEnabled(False)
@@ -1744,7 +1745,11 @@ class EditorAssetsMixin:
         self.render_log.append(
             f"SFX plan ready: {event_count} clip(s)."
         )
-        self.load_editor_asset_plan_state()
+        if not self.finish_plan_job("SFX"):
+            self.suggestions_label.setText(
+                "Sound effects are ready on the clip you started them for."
+            )
+            return
         self.suggestions_label.setText(
             f"SFX plan ready: {event_count} clip(s). Select orange clips on the SFX lane to edit them."
         )
@@ -1889,6 +1894,7 @@ class EditorAssetsMixin:
         plan_path, source_video, selection_start, selection_end, time_basis = (
             self.editor_asset_generation_context()
         )
+        plan_path = self.begin_plan_job("EMOJI", plan_path)
         self.save_render_settings()
         self.generate_emoji_button.setEnabled(False)
         self.generate_emoji_button.setText("Generating...")
@@ -1943,7 +1949,11 @@ class EditorAssetsMixin:
             )
             return
 
-        self.load_editor_asset_plan_state()
+        if not self.finish_plan_job("EMOJI"):
+            self.render_log.append(
+                "Emoji are ready on the clip you started them for."
+            )
+            return
         event_count = len(
             clips_of_kind(
                 self.editor_asset_plan,

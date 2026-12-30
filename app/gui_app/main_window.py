@@ -218,6 +218,8 @@ class ShortsFactoryWindow(
         )
 
         self.analysis_stage: str | None = None
+        self.analysis_source: Path | None = None
+        self.preview_prime_position_ms = 0
 
         # Background source-transcript preparation. This uses the same
         # subtitles.py cache path/quality rules as Find Best Clips, but runs

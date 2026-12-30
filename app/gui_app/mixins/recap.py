@@ -1560,6 +1560,8 @@ class RecapMixin:
             self.append_recap_log(f"Recap sequence opened in the existing editor timeline. ({exc})")
             return
 
+        if hasattr(self, "save_project_now"):
+            self.save_project_now()  # the Standard clip is about to be swapped out
         ready = getattr(self, "recap_existing_editor_assets", None)
         if ready is None or ready[0] != context:
             ready = self._existing_recap_editor_assets()
