@@ -47,9 +47,30 @@ app/gui_app/main_window.py      main window
 app/gui_app/mixins/             feature mixins (recap, editor_assets, playback,
                                 music, transcript, ai_clip_hunter, emoji_preview…)
 app/gui_app/timeline_widget.py  timeline
-app/gui_app/style.py            dark theme (incl. QMessageBox styling)
+app/gui_app/theme.py            every colour (light and dark) and the font
+app/gui_app/style.py            the stylesheet, built from theme.py
+app/gui_app/panels/             what the window is made of, one file per area
+                                (layout.py puts them together, common.py has
+                                the shared buttons, sliders and switches)
 tests/                          ~60 test modules, all pure-python/headless
 ```
+
+## Look of the window
+
+- Luke's general preferences for every project: `lukes-general-preferences.md`.
+- One screen: clips (or Recap steps) on the left, tabs beside them, a
+  full-height 9:16 preview on the right, the timeline underneath. The one thing
+  to press next is the only `action`-coloured button. Technical output lives
+  behind Details.
+- Square corners, plain sentence-case words, no gradients, cyan or purple.
+  Colours come only from `theme.py`; `tests/test_look.py` checks that, plus
+  readable contrast and no cut-off buttons from 1180x700 up.
+- Panels create controls as attributes of the window (`win.play_button`),
+  because the mixins look them up there by name.
+- Qt event overrides (`resizeEvent`, `dropEvent`...) go in `main_window.py`.
+  QMainWindow comes before the mixins, so one in a mixin is never called.
+- The blurred preview background is blurred and graded as a small copy of each
+  frame (`widgets.py`). Doing it at full size costs a third more processor.
 
 ## Saved work, undo and the live preview
 
