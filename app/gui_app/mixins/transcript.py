@@ -13,11 +13,11 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QProcess
-from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import QInputDialog, QListWidgetItem
 
 from ..constants import ROOT
-from ..helpers import format_time
+from ..helpers import format_clock
+from ..panels.words import CUT_ROLE, EDITED_ROLE, TIME_ROLE
 from transcript_corrections_store import (
     load_episode_corrections,
     save_episode_corrections,
@@ -106,9 +106,7 @@ class TranscriptMixin:
 
         if self.cached_transcript_ready_for_current_source():
             self.load_source_transcript()
-            self.transcript_status_label.setText(
-                "TRANSCRIPT CACHE HIT"
-            )
+            self.transcript_status_label.setText("Writing down what is said…")
 
             # Find Best Clips may already be waiting on a background
             # transcript job when the requested quality changes or a valid
@@ -158,9 +156,7 @@ class TranscriptMixin:
             / "subtitles.py"
         )
         if not subtitles_script.exists():
-            self.transcript_status_label.setText(
-                "Transcript engine is not installed."
-            )
+            self.transcript_status_label.setText("The part that listens to episodes is not installed.")
             return
 
         self.transcript_preload_source = str(
@@ -170,9 +166,7 @@ class TranscriptMixin:
             self.current_transcription_quality()
         )
         self.transcript_preload_output = ""
-        self.transcript_status_label.setText(
-            "TRANSCRIBING..."
-        )
+        self.transcript_status_label.setText("Writing down what is said…")
         self.render_log.append(
             ""
         )
@@ -208,13 +202,9 @@ class TranscriptMixin:
         self.transcript_preload_output += data
 
         if "Transcript cache HIT" in data:
-            self.transcript_status_label.setText(
-                "TRANSCRIPT CACHE HIT"
-            )
+            self.transcript_status_label.setText("Writing down what is said…")
         elif "Transcript cache MISS" in data:
-            self.transcript_status_label.setText(
-                "TRANSCRIBING..."
-            )
+            self.transcript_status_label.setText("Writing down what is said…")
 
 
     def read_transcript_preload_error(self):
@@ -255,16 +245,14 @@ class TranscriptMixin:
 
         if exit_code != 0:
             self.transcript_status_label.setText(
-                "TRANSCRIPT FAILED"
+                "Writing down what is said didn't work. Open Details to see why."
             )
             if self.pending_find_best_after_preload:
                 self.pending_find_best_after_preload = False
                 self.find_clips_button.setEnabled(
                     self.video_path is not None
                 )
-                self.find_clips_button.setText(
-                    "✦ Find Best Clips"
-                )
+                self.refresh_find_clips_button()
                 self.generate_button.setEnabled(
                     self.video_path is not None
                 )
@@ -272,28 +260,21 @@ class TranscriptMixin:
 
         if not self.cached_transcript_ready_for_current_source():
             self.transcript_status_label.setText(
-                "TRANSCRIPT STALE"
+                "The saved words don't match this video. Find clips again to refresh them."
             )
             if self.pending_find_best_after_preload:
                 self.pending_find_best_after_preload = False
                 self.find_clips_button.setEnabled(
                     self.video_path is not None
                 )
-                self.find_clips_button.setText(
-                    "✦ Find Best Clips"
-                )
+                self.refresh_find_clips_button()
                 self.generate_button.setEnabled(
                     self.video_path is not None
                 )
             return
 
         self.load_source_transcript()
-        self.transcript_status_label.setText(
-            "TRANSCRIPT CACHE HIT"
-            if "Transcript cache HIT"
-            in self.transcript_preload_output
-            else "TRANSCRIPT READY"
-        )
+        self.update_transcript_panel()
 
         if self.pending_find_best_after_preload:
             self.pending_find_best_after_preload = False
@@ -311,9 +292,7 @@ class TranscriptMixin:
 
         if not transcript_path.exists():
 
-            self.transcript_status_label.setText(
-                "Source transcript is not available."
-            )
+            self.transcript_status_label.setText("What is said in this episode isn't available yet.")
 
             self.transcript_list.clear()
             return
@@ -332,9 +311,7 @@ class TranscriptMixin:
             json.JSONDecodeError,
         ):
 
-            self.transcript_status_label.setText(
-                "Could not read the source transcript."
-            )
+            self.transcript_status_label.setText("The saved words couldn't be read.")
 
             self.transcript_list.clear()
             return
@@ -342,9 +319,7 @@ class TranscriptMixin:
         if not self.transcript_json_matches_current_source(
             data
         ):
-            self.transcript_status_label.setText(
-                "Transcript belongs to a different source."
-            )
+            self.transcript_status_label.setText("The saved words belong to another video.")
             self.transcript_list.clear()
             return
 
@@ -451,7 +426,7 @@ class TranscriptMixin:
         if not self.source_transcript_segments:
 
             self.transcript_status_label.setText(
-                "Run Find Best Clips to load the source transcript."
+                "What is said appears here once the episode has been listened to."
             )
 
             return
@@ -478,24 +453,11 @@ class TranscriptMixin:
             ) in self.manual_cut_segments
         ) / 1000
 
-        total_cut_seconds = sum(
-            max(0, end_ms - start_ms)
-            for start_ms, end_ms in self.manual_cut_segments
-        ) / 1000
-
         self.transcript_status_label.setText(
-            f"{len(visible_segments)} lines in selection  //  "
-            f"CUT {visible_cut_seconds:.1f}s here  //  "
-            f"{total_cut_seconds:.1f}s total.  "
-            f"{len(self.transcript_corrections)} corrected.  "
-            "Click = seek  •  Double-click = EDIT TEXT"
+            self.transcript_summary(len(visible_segments), visible_cut_seconds)
         )
 
         for segment in visible_segments:
-
-            timestamp = format_time(
-                segment["start_ms"]
-            )
 
             segment_key = (
                 segment["start_ms"],
@@ -517,97 +479,28 @@ class TranscriptMixin:
                 segment["text"],
             )
 
-            state_parts = []
-
-            if is_cut:
-                state_parts.append("CUT")
-            else:
-                state_parts.append("KEEP")
-
+            item = QListWidgetItem(corrected_text)
+            item.setData(Qt.ItemDataRole.UserRole, segment["start_ms"])
+            item.setData(Qt.ItemDataRole.UserRole + 1, segment["end_ms"])
+            item.setData(TIME_ROLE, format_clock(segment["start_ms"]))
+            item.setData(CUT_ROLE, is_cut)
+            item.setData(EDITED_ROLE, segment_key in self.transcript_corrections)
             if segment_key in self.transcript_corrections:
-                state_parts.append("EDITED")
-
-            state_marker = (
-                "["
-                + " / ".join(state_parts)
-                + "]"
-            )
-
-            item = QListWidgetItem(
-                f"{state_marker}  {timestamp}    {corrected_text}"
-            )
-
-            item.setData(
-                Qt.ItemDataRole.UserRole,
-                segment["start_ms"],
-            )
-
-            item.setData(
-                Qt.ItemDataRole.UserRole + 1,
-                segment["end_ms"],
-            )
-
-            font = QFont(
-                item.font()
-            )
-
-            if is_cut:
-
-                font.setStrikeOut(
-                    True
-                )
-
-                item.setForeground(
-                    QColor(
-                        "#d76572"
-                    )
-                )
-
-                item.setBackground(
-                    QColor(
-                        "#211216"
-                    )
-                )
-
-            else:
-
-                font.setStrikeOut(
-                    False
-                )
-
-                item.setForeground(
-                    QColor(
-                        "#d3cdc5"
-                    )
-                )
-
-            item.setFont(
-                font
-            )
-
-            item.setToolTip(
-                (
-                    f"{segment['start_ms'] / 1000:.2f}s → "
-                    f"{segment['end_ms'] / 1000:.2f}s\n"
-                    f"{corrected_text}\n\n"
-                    + (
-                        (
-                            f"Original Whisper text: {segment['text']}\n\n"
-                            if segment_key in self.transcript_corrections
-                            else ""
-                        )
-                    )
-                    + (
-                        "Marked for removal from the final edit."
-                        if is_cut
-                        else "Kept in the final edit."
-                    )
-                )
-            )
+                item.setToolTip(f"First heard as: {segment['text']}")
 
             self.transcript_list.addItem(
                 item
             )
+
+
+    @staticmethod
+    def transcript_summary(count: int, cut_seconds: float) -> str:
+        if not count:
+            return "Nothing is said in this part."
+        words = f"{count} line{'s' if count != 1 else ''} in this clip"
+        if cut_seconds:
+            words += f", {cut_seconds:.1f} seconds cut"
+        return words + ". Click one to hear it."
 
 
     def transcript_item_clicked(

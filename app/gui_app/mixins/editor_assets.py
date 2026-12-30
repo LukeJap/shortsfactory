@@ -45,7 +45,9 @@ from recap_media.effects import (
 )
 from emoji_overlay import normalize_emoji
 from make_captions import load_local_reaction_assets
+from persistent_title import forget_persistent_title_text
 from pipeline_paths import EDITOR_ASSET_PLAN_PATH
+from transcript_corrections_store import same_episode
 from sfx_engine import (
     asset_metadata_for_path,
     clamp_sfx_gain_db,
@@ -158,6 +160,9 @@ class EditorAssetsMixin:
         self.editor_asset_plan = (
             load_editor_asset_plan(Path(path)) if path else load_editor_asset_plan()
         )
+        made_for = self.editor_asset_plan.get("source_video")
+        if not path and made_for and not same_episode(made_for, self.video_path):
+            forget_persistent_title_text(self.editor_asset_plan)
         if hasattr(self, "load_persistent_title_state"):
             self.load_persistent_title_state()
         self.refresh_editor_asset_timeline()
@@ -420,18 +425,19 @@ class EditorAssetsMixin:
                 normalized_id if normalized_id else None
             )
         self.update_timeline_item_inspector()
+        self.show_chosen_timeline_item()
 
 
     def timeline_item_type_label(self, kind: str) -> str:
 
         return {
-            "SOURCE": "SOURCE",
-            "SFX": "SFX",
-            "EMOJI": "EMOJI",
-            "VOICEOVER": "VOICEOVER",
-            RECAP_MOTION_CLIP_KIND: "SMART MOTION",
-            RECAP_VISUAL_FX_CLIP_KIND: "VISUAL FX",
-        }.get(str(kind or "").upper(), "TIMELINE ITEM")
+            "SOURCE": "Clip",
+            "SFX": "Sound",
+            "EMOJI": "Emoji",
+            "VOICEOVER": "Narrator",
+            RECAP_MOTION_CLIP_KIND: "Camera move",
+            RECAP_VISUAL_FX_CLIP_KIND: "Effect",
+        }.get(str(kind or "").upper(), "Item")
 
 
     @staticmethod
@@ -444,85 +450,43 @@ class EditorAssetsMixin:
 
 
     def update_timeline_item_inspector(self):
+        """Fill the page about whatever is chosen on the timeline."""
 
         if not hasattr(self, "timeline_item_inspector"):
             return
 
-        kind = str(
-            getattr(self, "selected_timeline_item_kind", "")
-            or ""
-        ).upper()
+        kind = str(getattr(self, "selected_timeline_item_kind", "") or "").upper()
         clip = self.selected_timeline_item_clip()
-        is_source = kind == "SOURCE"
-        is_voiceover = kind == "VOICEOVER"
-        editable = clip is not None and not is_voiceover
+        if clip is None or kind in {"SOURCE", "VOICEOVER"}:
+            self.timeline_item_inspector.setVisible(False)
+            self.tool_tabs.hide_selected_item()
+            return
 
         self.updating_timeline_item_inspector = True
         try:
-            if not kind:
-                self.timeline_item_inspector.setVisible(False)
-                return
-
-            if is_source:
-                start = self.start_ms / 1000
-                end = self.end_ms / 1000
-                name = "CURRENT SELECTION"
-                summary = "Read-only source selection. Use the timeline IN / OUT controls to trim it."
-            elif clip is None:
-                self.timeline_item_inspector.setVisible(False)
-                return
-            else:
-                start = self._timeline_item_seconds(clip.get("start"))
-                end = self._timeline_item_seconds(clip.get("end"), start)
-                name = str(
-                    clip.get("label")
-                    or clip.get("effect")
-                    or clip.get("movement")
-                    or clip.get("emoji")
-                    or kind
-                )
-                if kind == "SFX":
-                    summary = "Asset: " + str(
-                        clip.get("asset_filename")
-                        or clip.get("asset_path")
-                        or name
-                    )
-                elif kind == "EMOJI":
-                    summary = "Emoji: " + str(clip.get("emoji") or name)
-                elif is_voiceover:
-                    summary = "Read-only narration segment: " + name
-                else:
-                    summary = "Existing recap effect: " + name
-
-            self.timeline_item_inspector_header.setText(
-                f"SELECTED: {self.timeline_item_type_label(kind)} - {name}"
+            start = self._timeline_item_seconds(clip.get("start"))
+            end = self._timeline_item_seconds(clip.get("end"), start)
+            what = self.timeline_item_type_label(kind)
+            name = str(
+                clip.get("label")
+                or clip.get("effect")
+                or clip.get("movement")
+                or clip.get("emoji")
+                or ""
             )
+            self.timeline_item_inspector_header.setText(f"{what}: {name}" if name else what)
+            summary = str(clip.get("asset_filename") or "") if kind == "SFX" else ""
             self.timeline_item_inspector_summary.setText(summary)
+            self.timeline_item_inspector_summary.setVisible(bool(summary))
             self.timeline_inspector_start.setValue(max(0.0, start))
             self.timeline_inspector_end.setValue(max(start, end))
-            self.timeline_inspector_duration.setText(
-                f"Duration: {max(0.0, end - start):.3f} s"
-            )
-            self.timeline_inspector_enabled.setChecked(
-                bool(clip.get("active", True)) if clip is not None else True
-            )
-            self.timeline_inspector_locked.setChecked(
-                bool(clip.get("locked", False)) if clip is not None else False
-            )
-
-            for control in (
-                self.timeline_inspector_start,
-                self.timeline_inspector_end,
-                self.timeline_inspector_enabled,
-            ):
-                control.setVisible(not is_source and not is_voiceover)
-                control.setEnabled(editable)
-            self.timeline_inspector_duration.setVisible(not is_source)
-            self.timeline_inspector_locked.setVisible(not is_source)
+            self.timeline_inspector_duration.setText(f"{max(0.0, end - start):.1f} seconds long")
+            self.timeline_inspector_enabled.setChecked(bool(clip.get("active", True)))
             self.timeline_inspector_emoji_controls.setVisible(kind == "EMOJI")
             self.timeline_inspector_sfx_controls.setVisible(kind == "SFX")
-
-            if kind == "EMOJI" and clip is not None:
+            self.sfx_context_frame.setVisible(kind == "SFX")
+            self.emoji_context_frame.setVisible(kind == "EMOJI")
+            if kind == "EMOJI":
                 self.timeline_inspector_emoji_x.setValue(
                     self._timeline_item_seconds(clip.get("position_x"), 0.5)
                 )
@@ -532,25 +496,24 @@ class EditorAssetsMixin:
                 self.timeline_inspector_emoji_scale.setValue(
                     self._timeline_item_seconds(clip.get("scale"), 1.0)
                 )
-            elif kind == "SFX" and clip is not None:
-                gain_db = sfx_gain_db_for_clip(clip)
-                self.timeline_inspector_sfx_gain_slider.blockSignals(True)
-                self.timeline_inspector_sfx_gain_db.blockSignals(True)
-                self.timeline_inspector_sfx_gain_slider.setValue(round(gain_db * 10))
-                self.timeline_inspector_sfx_gain_db.setValue(gain_db)
-                self.timeline_inspector_sfx_gain_slider.blockSignals(False)
-                self.timeline_inspector_sfx_gain_db.blockSignals(False)
-
+            elif kind == "SFX":
+                self.timeline_inspector_sfx_gain_db.setValue(sfx_gain_db_for_clip(clip))
             self.timeline_item_inspector.setVisible(True)
         finally:
             self.updating_timeline_item_inspector = False
-            refresh_timeline_height = getattr(
-                self,
-                "update_timeline_panel_minimum_height",
-                None,
-            )
-            if callable(refresh_timeline_height):
-                refresh_timeline_height()
+
+
+    def show_chosen_timeline_item(self):
+        """Bring the chosen thing's own settings to the front."""
+
+        kind = str(getattr(self, "selected_timeline_item_kind", "") or "").upper()
+        if not hasattr(self, "tool_tabs"):
+            return
+        if kind == "VOICEOVER":
+            self.tool_tabs.open("voice")
+            self.select_recap_voiceover_row(self.selected_timeline_item_id)
+        elif kind != "SOURCE" and self.selected_timeline_item_clip() is not None:
+            self.tool_tabs.show_selected_item()
 
 
     def commit_timeline_item_inspector_clip(self, clip: dict):
@@ -875,7 +838,7 @@ class EditorAssetsMixin:
 
         if not hasattr(
             self,
-            "sfx_clip_label",
+            "sfx_context_frame",
         ):
             return
 
@@ -886,47 +849,12 @@ class EditorAssetsMixin:
                 False,
             )
         ):
-            if hasattr(
-                self,
-                "sfx_context_frame",
-            ):
-                self.sfx_context_frame.setVisible(
-                    False
-                )
-            self.sfx_clip_label.setText(
-                "No SFX selected"
-            )
             self.swap_sfx_button.setEnabled(False)
-            self.disable_sfx_button.setEnabled(False)
             self.delete_sfx_button.setEnabled(False)
-            self.disable_sfx_button.setText("Disable")
             return
 
-        self.sfx_context_frame.setVisible(
-            True
-        )
-        label = str(
-            clip.get(
-                "label",
-                "SFX",
-            )
-            or "SFX"
-        )
-        self.sfx_clip_label.setText(
-            f"SFX: {label}"
-        )
         self.swap_sfx_button.setEnabled(True)
-        self.disable_sfx_button.setEnabled(True)
         self.delete_sfx_button.setEnabled(True)
-        self.disable_sfx_button.setText(
-            "Enable"
-            if clip.get(
-                "active",
-                True,
-            )
-            is False
-            else "Disable"
-        )
 
     def available_sfx_files(self) -> list[Path]:
 
@@ -968,8 +896,8 @@ class EditorAssetsMixin:
             show_message(
                 self,
                 QMessageBox.Icon.Information,
-                "Swap SFX",
-                "Add sound files to assets/sfx first.",
+                "Change sound",
+                "Add some sounds first: Sound, then My sounds.",
             )
             return
 
@@ -1000,7 +928,7 @@ class EditorAssetsMixin:
 
         choice, accepted = QInputDialog.getItem(
             self,
-            "Swap SFX",
+            "Change sound",
             "Sound:",
             labels,
             selected_index,
@@ -1076,28 +1004,6 @@ class EditorAssetsMixin:
         )
 
 
-    def toggle_selected_sfx_clip(self):
-
-        clip = self.selected_sfx_clip()
-        if clip is None:
-            return
-
-        clip["active"] = not bool(
-            clip.get(
-                "active",
-                True,
-            )
-        )
-        clip["manual_override"] = True
-        clip["locked"] = True
-        self.editor_asset_plan = upsert_clip(
-            self.editor_asset_plan,
-            clip,
-        )
-        self.save_editor_asset_plan_state()
-        self.refresh_editor_asset_timeline()
-
-
     def delete_selected_sfx_clip(self):
 
         clip = self.selected_sfx_clip()
@@ -1121,7 +1027,7 @@ class EditorAssetsMixin:
 
         if not hasattr(
             self,
-            "emoji_clip_label",
+            "emoji_context_frame",
         ):
             return
 
@@ -1132,50 +1038,12 @@ class EditorAssetsMixin:
                 False,
             )
         ):
-            if hasattr(
-                self,
-                "emoji_context_frame",
-            ):
-                self.emoji_context_frame.setVisible(
-                    False
-                )
-            self.emoji_clip_label.setText(
-                "No emoji selected"
-            )
             self.swap_emoji_button.setEnabled(False)
-            self.disable_emoji_button.setEnabled(False)
             self.delete_emoji_button.setEnabled(False)
-            self.disable_emoji_button.setText("Disable")
             return
 
-        self.emoji_context_frame.setVisible(
-            True
-        )
-        label = str(
-            clip.get(
-                "label",
-                clip.get(
-                    "emoji",
-                    "Emoji",
-                ),
-            )
-            or "Emoji"
-        )
-        self.emoji_clip_label.setText(
-            f"Emoji: {label}"
-        )
         self.swap_emoji_button.setEnabled(True)
-        self.disable_emoji_button.setEnabled(True)
         self.delete_emoji_button.setEnabled(True)
-        self.disable_emoji_button.setText(
-            "Enable"
-            if clip.get(
-                "active",
-                True,
-            )
-            is False
-            else "Disable"
-        )
 
 
     def open_editor_emoji_picker(
@@ -1335,28 +1203,6 @@ class EditorAssetsMixin:
         self.open_editor_emoji_picker(
             self.selected_emoji_clip_id
         )
-
-
-    def toggle_selected_emoji_clip(self):
-
-        clip = self.selected_emoji_clip()
-        if clip is None:
-            return
-
-        clip["active"] = not bool(
-            clip.get(
-                "active",
-                True,
-            )
-        )
-        clip["manual_override"] = True
-        clip["locked"] = True
-        self.editor_asset_plan = upsert_clip(
-            self.editor_asset_plan,
-            clip,
-        )
-        self.save_editor_asset_plan_state()
-        self.refresh_editor_asset_timeline()
 
 
     def delete_selected_emoji_clip(self):
@@ -1671,7 +1517,7 @@ class EditorAssetsMixin:
         transcript_path = self.editor_asset_generation_transcript_path()
         self.save_render_settings()
         self.generate_sfx_button.setEnabled(False)
-        self.generate_sfx_button.setText("Generating...")
+        self.generate_sfx_button.setText("Working…")
 
         self.render_log.append("")
         self.render_log.append("=== EDITOR SFX GENERATION ===")
@@ -1713,7 +1559,7 @@ class EditorAssetsMixin:
 
         del exit_status
 
-        self.generate_sfx_button.setText("Generate SFX")
+        self.generate_sfx_button.setText("Add sound effects")
         self.update_sfx_button_state()
 
         if exit_code != 0:
@@ -1753,7 +1599,7 @@ class EditorAssetsMixin:
             )
             return
         self.suggestions_label.setText(
-            f"SFX plan ready: {event_count} clip(s). Select orange clips on the SFX lane to edit them."
+            f"{event_count} sound effects added. Click one on the timeline to change it."
         )
 
 
@@ -1769,7 +1615,7 @@ class EditorAssetsMixin:
             show_message(
                 self,
                 QMessageBox.Icon.Warning,
-                "SFX Folder",
+                "My sounds",
                 f"Could not create SFX folder:\n{exc}",
             )
             return
@@ -1782,7 +1628,7 @@ class EditorAssetsMixin:
             show_message(
                 self,
                 QMessageBox.Icon.Warning,
-                "SFX Folder",
+                "My sounds",
                 "Could not open the SFX folder.",
             )
 
@@ -1886,7 +1732,7 @@ class EditorAssetsMixin:
         transcript_path = self.editor_asset_generation_transcript_path()
         if not transcript_path.exists():
             self.render_log.append(
-                "No transcript loaded yet -- run Find Best Clips first."
+                "This episode hasn't been listened to yet. Press Find the best clips first."
             )
             return
 
@@ -1899,7 +1745,7 @@ class EditorAssetsMixin:
         plan_path = self.begin_plan_job("EMOJI", plan_path)
         self.save_render_settings()
         self.generate_emoji_button.setEnabled(False)
-        self.generate_emoji_button.setText("Generating...")
+        self.generate_emoji_button.setText("Working…")
 
         self.render_log.append("")
         self.render_log.append("=== EDITOR EMOJI GENERATION ===")
@@ -1942,7 +1788,7 @@ class EditorAssetsMixin:
 
         del exit_status
 
-        self.generate_emoji_button.setText("Generate Emoji")
+        self.generate_emoji_button.setText("Add emoji")
         self.update_emoji_generate_button_state()
 
         if exit_code != 0:

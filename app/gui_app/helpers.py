@@ -25,6 +25,15 @@ from PySide6.QtWidgets import (
 from .constants import GENERIC_EDITOR_PHRASES
 
 
+def format_clock(milliseconds: int) -> str:
+    """0:42, 12:05 or 1:02:05, as people write it."""
+    seconds = max(0, int(milliseconds)) // 1000
+    hours, minutes = seconds // 3600, seconds // 60 % 60
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds % 60:02d}"
+    return f"{minutes}:{seconds % 60:02d}"
+
+
 def show_message(parent, icon, title, text, *, detail=None):
     box = QMessageBox(parent)
     box.setIcon(icon)
@@ -256,3 +265,6 @@ def timestamp_to_seconds(value: str) -> float | None:
         return None
 
 
+def counted(number: int, thing: str) -> str:
+    """Say "1 clip", "7 clips"."""
+    return f"{number} {thing}" + ("" if number == 1 else "s")

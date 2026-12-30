@@ -56,20 +56,20 @@ def test_rewording_one_block_names_every_step_to_redo(finished):
     script["segments"][0]["text"] = "A different line."
     changed = type(inputs)(inputs.episode_identity, inputs.verified_story_map, script)
     warnings = _steps((context, changed))
-    assert "1 block." in warnings[0] and "Generate Voiceover" in warnings[0]
-    assert "Generate Recap" in warnings[1]
-    assert "Export it again" in warnings[2]
+    assert warnings[0].startswith("1 narrator part has changed")
+    assert len(warnings) == 3
+    assert all("Build again" in warning for warning in warnings)
 
 
 def test_a_new_voice_only_dates_the_narration_and_the_video(finished):
     warnings = _steps(finished, voice="leo")
-    assert "2 blocks" in warnings[0]
+    assert warnings[0].startswith("2 narrator parts have changed")
     assert len(warnings) == 2
 
 
 def test_playback_speed_only_dates_the_video(finished):
     warnings = _steps(finished, audio={**AUDIO, "playback_speed": 1.25})
-    assert warnings == ["The finished video is older than these changes. Export it again."]
+    assert len(warnings) == 1 and "finished video is older" in warnings[0]
 
 
 def test_a_recap_made_before_this_check_is_not_guessed_about(finished):

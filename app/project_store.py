@@ -91,3 +91,45 @@ def save_session(video_path: str | Path) -> None:
 def last_session_source() -> Path | None:
     text = str(read_json_recovering(SESSION_PATH).get("source_video") or "")
     return Path(text) if text and Path(text).is_file() else None
+
+
+def recent_projects() -> list[dict[str, Any]]:
+    """Episodes worked on before whose video is still there, newest first."""
+
+    found = []
+    for path in PROJECTS_DIR.glob("*.json"):
+        project = read_json_recovering(path)
+        source = Path(str(project.get("source_video") or ""))
+        if not source.is_file():
+            continue
+        clips = project.get("clips") if isinstance(project.get("clips"), dict) else {}
+        found.append(
+            {
+                "path": source,
+                "modified": path.stat().st_mtime,
+                "edited": sum(1 for plan in clips.values() if _has_edits(plan)),
+                "found": _clips_found(project),
+                "moment": _start_of_selection(project),
+            }
+        )
+    return sorted(found, key=lambda entry: entry["modified"], reverse=True)
+
+
+def _clips_found(project: dict[str, Any]) -> int:
+    analysis = project.get("analysis")
+    found = analysis.get("candidate_clips") if isinstance(analysis, dict) else None
+    return len(found) if isinstance(found, list) else 0
+
+
+def _has_edits(plan: Any) -> bool:
+    if not isinstance(plan, dict):
+        return False
+    title = plan.get("persistent_title")
+    return bool(plan.get("clips") or (isinstance(title, dict) and title.get("text")))
+
+
+def _start_of_selection(project: dict[str, Any]) -> float:
+    try:
+        return max(0.0, float(project["selection_ms"][0]) / 1000)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return 0.0

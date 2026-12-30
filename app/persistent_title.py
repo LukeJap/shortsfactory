@@ -84,6 +84,17 @@ def set_persistent_title_on_plan(plan: dict[str, Any], value: object) -> dict[st
     return plan
 
 
+def forget_persistent_title_text(plan: dict[str, Any]) -> dict[str, Any]:
+    """The words belong to one clip; where the title sits carries on."""
+
+    payload = plan.get(PERSISTENT_TITLE_KEY)
+    if isinstance(payload, dict):
+        plan[PERSISTENT_TITLE_KEY] = {k: v for k, v in payload.items() if k != "text"}
+    else:
+        plan.pop(PERSISTENT_TITLE_KEY, None)
+    return plan
+
+
 def set_persistent_title_transform_on_plan(
     plan: dict[str, Any],
     *,

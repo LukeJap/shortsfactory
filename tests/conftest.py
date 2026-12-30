@@ -13,6 +13,9 @@ _SANDBOX = Path(tempfile.mkdtemp(prefix="shortsfactory_tests_"))
 os.environ["SHORTSFACTORY_OUTPUT_DIR"] = str(_SANDBOX / "output")
 (_SANDBOX / "output").mkdir()
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Without real fonts the hidden test window measures every word far too wide.
+if Path("C:/Windows/Fonts").is_dir():
+    os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 
 from PySide6 import QtCore  # noqa: E402

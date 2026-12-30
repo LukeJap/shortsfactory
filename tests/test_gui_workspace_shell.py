@@ -6,7 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QMouseEvent, QPixmap
-from PySide6.QtWidgets import QApplication, QPushButton, QSplitter
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from gui_app.main_window import ShortsFactoryWindow
 
@@ -14,6 +14,7 @@ from gui_app.main_window import ShortsFactoryWindow
 def _window():
     app = QApplication.instance() or QApplication([])
     window = ShortsFactoryWindow()
+    window.show_editor_screen()  # as if an episode were open
     app.processEvents()
     return app, window
 
@@ -54,30 +55,25 @@ def _rect_in_viewport(widget, viewport):
     return rect
 
 
-def test_workspace_places_timeline_transcript_and_render_log_in_right_editor_column():
+def test_everything_needed_while_editing_is_on_one_screen():
     app, window = _window()
     try:
-        assert window.workspace_splitter.count() == 3
-        right_stack = window.right_editor_content.layout()
-        assert right_stack.count() == 3
-        assert right_stack.itemAt(0).widget() is window.timeline_panel
-        assert right_stack.itemAt(1).widget() is window.transcript_frame
-        assert right_stack.itemAt(2).widget() is window.render_log_frame
-        assert window.right_editor_scroll.widget() is window.right_editor_content
-        assert not hasattr(window, "right_splitter")
-        assert not window.right_editor_content.findChildren(QSplitter)
-        assert window.timeline.parentWidget() is window.timeline_panel
-        assert window.transcript_list.parentWidget() is window.transcript_frame
-        assert window.render_log.parentWidget() is window.render_log_frame
+        window.resize(1920, 1032)
+        window.show()
+        app.processEvents()
+        for control in (
+            window.generate_button, window.undo_button, window.redo_button,
+            window.clips_scroll, window.tool_tabs, window.program_monitor_composition,
+            window.play_button, window.timeline, window.timeline_navigator,
+        ):
+            assert control.isVisible()
+            assert window.rect().contains(_rect_in_viewport(control, window))
+
+        # The long technical output is one click away, not on the way.
+        assert not window.render_log.isVisible()
+        assert window.render_log.window() is not window
         assert window.video_widget.parentWidget() is window.program_monitor_composition
-        assert window.program_monitor_composition.parentWidget() is window.program_monitor_viewport
-        assert window.program_monitor_composition.background_preview.parentWidget() is window.program_monitor_composition
-        assert not hasattr(window, "source_monitor_player")
-        assert not hasattr(window, "source_video_widget")
-        assert not hasattr(window, "visual_plan_slots")
         assert not hasattr(window, "visual_generate_button")
-        assert not hasattr(window, "timeline_legend")
-        assert window.global_progress_frame.findChild(type(window.timeline)) is None
     finally:
         _close(app, window)
 
@@ -354,19 +350,20 @@ def test_legacy_edit_preset_buttons_are_not_constructed():
         _close(app, window)
 
 
-def test_source_drop_zone_is_compact_in_standard_and_recap_modes():
+def test_opening_screen_shows_only_what_can_be_used_without_a_video():
     app, window = _window()
     try:
-        assert window.drop_zone.minimumHeight() == 220
-        assert window.drop_zone.maximumHeight() == 240
+        window.show_opening_screen()
+        window.show()
+        app.processEvents()
+        assert window.drop_zone.isVisible() and window.drop_zone.browse_button.isVisible()
+        for control in (window.generate_button, window.undo_button, window.play_button):
+            assert not control.isVisible()
 
-        window.set_recap_mode("recap")
-        assert window.drop_zone.minimumHeight() == 220
-        assert window.drop_zone.maximumHeight() == 240
-
-        window.set_standard_short_mode()
-        assert window.drop_zone.minimumHeight() == 220
-        assert window.drop_zone.maximumHeight() == 240
+        window.show_editor_screen()
+        app.processEvents()
+        assert not window.drop_zone.isVisible()
+        assert window.generate_button.isVisible() and window.play_button.isVisible()
     finally:
         _close(app, window)
 
@@ -493,109 +490,83 @@ def test_program_monitor_title_scale_changes_glyphs_without_expanding_wrap_width
         _close(app, window)
 
 
-def test_workspace_rebalances_width_to_the_right_editor_without_shrinking_preview():
+def test_preview_fills_the_height_and_the_tools_keep_their_room():
     app, window = _window()
     try:
         window.show()
-
-        for width, height in ((1920, 1080), (1600, 900), (1280, 720)):
+        for width, height in ((1920, 1032), (1600, 900), (1366, 728), (1180, 700)):
             window.resize(width, height)
             app.processEvents()
-
-            left, center, right = window.workspace_splitter.sizes()
-            assert left >= 300
-            assert right >= 520
-            assert right >= center
-            assert window.right_editor_scroll.horizontalScrollBar().maximum() == 0
-
-        window.resize(1920, 1080)
+            picture = window.program_monitor_composition
+            assert abs(picture.width() * 16 - picture.height() * 9) <= 16
+            assert picture.height() > height * 0.6
+            assert window.tool_tabs.width() >= 480
+            assert window.clips_scroll.width() >= 280
+        window.resize(1920, 1032)
         app.processEvents()
-
-        assert window.video_widget.width() >= 390
-        assert window.video_widget.width() <= 450
-        assert window.center_scroll.width() <= 700
-        assert window.right_editor_scroll.width() > window.center_scroll.width()
+        assert window.program_monitor_composition.width() > 440
     finally:
         _close(app, window)
 
 
-def test_timeline_footer_and_transcript_actions_stay_within_the_right_editor():
+def test_timeline_buttons_do_not_overlap_at_any_size():
     app, window = _window()
     try:
-        window.resize(1280, 720)
+        window.timeline.setRange(0, 6_000_000)
+        window.start_ms, window.end_ms = 3_600_000, 3_690_000
+        window.update_selection_label()
         window.show()
-        app.processEvents()
-
-        timeline_widgets = (
-            window.timeline_navigator,
-            window.start_button,
-            window.end_button,
-            window.selection_label,
-            window.render_features_summary_label,
-            window.timeline_time_label,
-            window.timeline_zoom_slider,
-            window.fit_selection_button,
-            window.fit_source_button,
-        )
-        for widget in timeline_widgets:
-            rect = _rect_in_viewport(widget, window.timeline_panel)
-            assert rect.left() >= 0
-            assert rect.right() < window.timeline_panel.width()
-
-        assert not hasattr(window, "timeline_legend")
-        assert not hasattr(window, "timeline_legend_labels")
-
-        for button in (
-            window.edit_transcript_button,
-            window.reset_transcript_text_button,
-            window.cut_transcript_button,
-            window.restore_transcript_button,
-        ):
-            rect = _rect_in_viewport(button, window.transcript_frame)
-            assert rect.left() >= 0
-            assert rect.right() < window.transcript_frame.width()
+        for size in ((1920, 1032), (1366, 728), (1180, 700)):
+            window.resize(*size)
+            app.processEvents()
+            row = [
+                _rect_in_viewport(widget, window)
+                for widget in (
+                    window.selection_label, window.start_button, window.end_button,
+                    window.fit_selection_button, window.fit_source_button,
+                    window.timeline_zoom_slider,
+                )
+            ]
+            assert all(a.right() < b.left() for a, b in zip(row, row[1:])), size
     finally:
         _close(app, window)
 
 
-def test_live_render_output_uses_the_right_log_while_footer_keeps_status():
+def test_live_render_output_goes_to_details_while_the_strip_says_it_plainly():
     app, window = _window()
     try:
         window.append_live_render_log("Applying visual FX\n")
         window.set_render_progress_stage("rendering")
 
         assert "Applying visual FX" in window.render_log.toPlainText()
-        assert window.render_progress_stage_label.text() == "RENDERING"
+        assert window.render_progress_stage_label.text() == "Making the video"
         assert window.render_log.verticalScrollBar() is not None
         assert window.transcript_list.verticalScrollBar() is not None
     finally:
         _close(app, window)
 
 
-def test_standard_sidebar_cards_fit_the_viewport_at_supported_desktop_sizes():
+def test_clip_cards_fit_their_column_at_supported_desktop_sizes():
     app, window = _window()
     try:
         _populate_standard_clip_cards(window)
         window.show()
-
-        for width, height in ((1920, 1080), (1600, 900), (1280, 720)):
+        for width, height in ((1920, 1032), (1600, 900), (1280, 720)):
             window.resize(width, height)
             app.processEvents()
-
-            viewport = window.standard_short_mode_frame.viewport()
-            assert window.standard_short_controls_frame.width() <= viewport.width()
+            viewport = window.clips_scroll.viewport()
+            assert sum(card.isVisible() for card in window.clip_cards) == 6
             for card in window.clip_cards:
                 if card.isVisible():
                     rect = _rect_in_viewport(card, viewport)
                     assert rect.left() >= 0
-                    assert rect.right() < viewport.width()
-
-        assert window.standard_short_mode_frame.verticalScrollBar().maximum() > 0
+                    assert rect.right() <= viewport.width()
+        assert window.clips_scroll.verticalScrollBar().maximum() > 0
     finally:
         _close(app, window)
 
 
-def test_recap_sidebar_and_right_editor_stack_remain_responsive():
+def test_recap_steps_replace_the_clip_list_and_keep_the_preview():
     app, window = _window()
     try:
         window.resize(1600, 900)
@@ -609,10 +580,8 @@ def test_recap_sidebar_and_right_editor_stack_remain_responsive():
 
         recap_viewport = window.recap_scroll_area.viewport()
         assert window.recap_frame.width() <= recap_viewport.width()
-        right_stack = window.right_editor_content.layout()
-        assert right_stack.itemAt(0).widget() is window.timeline_panel
-        assert right_stack.itemAt(1).widget() is window.transcript_frame
-        assert right_stack.itemAt(2).widget() is window.render_log_frame
+        assert window.recap_frame.isVisible()
+        assert not window.clips_scroll.isVisible()
         assert window.program_monitor_composition.height() > 500
         assert window.persistent_title_preview_label.isVisible()
         assert window.youtube_shorts_mock_overlay.isVisible()
@@ -620,90 +589,71 @@ def test_recap_sidebar_and_right_editor_stack_remain_responsive():
         _close(app, window)
 
 
-def test_timeline_uses_non_overlapping_five_lane_geometry():
+def test_timeline_lanes_never_overlap_and_only_take_room_when_used():
     app, window = _window()
     try:
         timeline = window.timeline
-        lanes = timeline.lane_geometry()
-        names = ("source", "visual", "sfx", "emoji", "voiceover")
-        bounds = [timeline.lane_rect(name) for name in names]
 
-        assert [height for _top, height in bounds] == [40, 34, 32, 36, 42]
-        assert all(
-            top + height < next_top
-            for (top, height), (next_top, _next_height) in zip(bounds, bounds[1:])
-        )
-        assert lanes["lane_bottom"] == bounds[-1][0] + bounds[-1][1]
-        assert timeline.minimumHeight() >= timeline.required_lane_stack_height()
-        assert timeline.maximumHeight() == timeline.required_lane_stack_height()
+        def lanes():
+            names = ("source", "visual", "sfx", "emoji", "voiceover")
+            return {name: timeline.lane_rect(name) for name in names}
+
+        def check(shown):
+            bounds = [lanes()[name] for name in shown]
+            assert {name for name, (_top, height) in lanes().items() if height} == set(shown)
+            assert all(
+                top + height < next_top
+                for (top, height), (next_top, _next) in zip(bounds, bounds[1:])
+            )
+            assert timeline.lane_geometry()["lane_bottom"] == sum(bounds[-1])
+            assert timeline.minimumHeight() == timeline.required_lane_stack_height()
+            assert timeline.maximumHeight() == timeline.required_lane_stack_height()
+
+        check(["source", "sfx", "emoji"])
+        timeline.set_asset_clips(_timeline_inspector_clips())
+        check(["source", "visual", "sfx", "emoji", "voiceover"])
+        timeline.clear_editor_overlays()
+        check(["source", "sfx", "emoji"])
     finally:
         _close(app, window)
 
 
-def test_right_editor_stack_preserves_section_minimums_and_timeline_lanes():
+def test_every_timeline_lane_stays_visible_at_the_smallest_size():
     app, window = _window()
     try:
         window.show()
-
-        for width, height in ((1920, 1080), (1600, 900), (1280, 720)):
+        window.timeline.set_asset_clips(_timeline_inspector_clips())
+        for width, height in ((1920, 1032), (1366, 728), (1180, 700)):
             window.resize(width, height)
             app.processEvents()
-
-            assert window.timeline_panel.height() >= window.timeline_panel.minimumHeight()
-            assert window.transcript_frame.height() >= window.transcript_frame.minimumHeight()
-            assert window.render_log_frame.height() >= window.render_log_frame.minimumHeight()
-            assert window.timeline.height() >= window.timeline.required_lane_stack_height()
-            assert all(
-                top + lane_height <= window.timeline.height()
-                for top, lane_height in (
-                    window.timeline.lane_rect(name)
-                    for name in ("source", "visual", "sfx", "emoji", "voiceover")
-                )
-            )
             assert window.timeline.height() == window.timeline.required_lane_stack_height()
-
-        assert window.right_editor_scroll.verticalScrollBar().maximum() > 0
-        assert window.right_editor_scroll.horizontalScrollBar().maximum() == 0
-        assert window.transcript_list.verticalScrollBar() is not None
-        assert window.render_log.verticalScrollBar() is not None
+            assert window.rect().contains(_rect_in_viewport(window.timeline, window))
+            assert window.rect().contains(_rect_in_viewport(window.timeline_navigator, window))
+            assert window.tool_tabs.stack.height() >= 120
     finally:
         _close(app, window)
 
 
-def test_hidden_timeline_inspector_does_not_reserve_editor_height():
+def test_choosing_something_on_the_timeline_swaps_the_tab_and_done_brings_it_back():
     app, window = _window()
     try:
-        window.resize(1920, 1080)
+        clips = _timeline_inspector_clips()
+        window.editor_asset_plan = {"version": 1, "clips": clips}
+        window.timeline.set_asset_clips(clips)
         window.show()
+        window.tool_tabs.open("sound")
+
+        window.editor_asset_clip_selected("SFX", "sfx")
         app.processEvents()
+        assert window.tool_tabs.showing_selected_item()
+        assert window.swap_sfx_button.isVisible()
+        assert not window.swap_emoji_button.isVisible()
 
-        panel = window.timeline_panel
-        expected_hidden_height = (
-            window.timeline.required_lane_stack_height()
-            + window.timeline_tools.minimumSize().height()
-            + window.timeline_footer.minimumSizeHint().height()
-            + (window.timeline_panel_layout.spacing() * 2)
-        )
-
-        assert not window.timeline_item_inspector.isVisible()
-        assert panel.minimumHeight() < (
-            expected_hidden_height
-            + window.timeline_item_inspector.minimumSizeHint().height()
-        )
-
-        hidden_minimum = panel.minimumHeight()
-        window.selected_timeline_item_kind = "SOURCE"
-        window.update_timeline_item_inspector()
+        window.selected_done_button.click()
         app.processEvents()
-
-        assert window.timeline_item_inspector.isVisible()
-        assert panel.minimumHeight() > hidden_minimum
-
-        window.selected_timeline_item_kind = ""
-        window.update_timeline_item_inspector()
-        app.processEvents()
-        assert not window.timeline_item_inspector.isVisible()
-        assert hidden_minimum <= panel.minimumHeight() <= expected_hidden_height
+        assert not window.tool_tabs.showing_selected_item()
+        assert window.tool_tabs.current() == "sound"
+        assert window.timeline.selected_asset_clip_id is None
     finally:
         _close(app, window)
 
@@ -804,14 +754,14 @@ def test_timeline_item_inspector_switches_by_selected_asset_kind_and_clears():
 
         window.editor_asset_clip_selected("SFX", "sfx")
         assert not window.timeline_item_inspector.isHidden()
-        assert window.timeline_item_inspector_header.text().startswith("SELECTED: SFX")
+        assert window.timeline_item_inspector_header.text().startswith("Sound: Whoosh")
         assert "whoosh.wav" in window.timeline_item_inspector_summary.text()
         assert not window.timeline_inspector_emoji_controls.isVisible()
         assert not window.timeline_inspector_sfx_controls.isHidden()
         assert window.timeline_inspector_sfx_gain_db.value() == 0.0
 
         window.editor_asset_clip_selected("EMOJI", "emoji")
-        assert window.timeline_item_inspector_header.text().startswith("SELECTED: EMOJI")
+        assert window.timeline_item_inspector_header.text().startswith("Emoji: Laugh")
         assert not window.timeline_inspector_emoji_controls.isHidden()
         assert window.timeline_inspector_sfx_controls.isHidden()
         assert window.timeline_inspector_emoji_x.value() == 0.25
@@ -819,20 +769,20 @@ def test_timeline_item_inspector_switches_by_selected_asset_kind_and_clears():
         assert not window.emoji_context_frame.isWindow()
 
         window.editor_asset_clip_selected("RECAP_MOTION", "motion")
-        assert window.timeline_item_inspector_header.text().startswith("SELECTED: SMART MOTION")
+        assert window.timeline_item_inspector_header.text().startswith("Camera move: Push in")
         assert window.timeline_inspector_emoji_controls.isHidden()
 
         window.editor_asset_clip_selected("RECAP_VISUAL_FX", "fx")
-        assert window.timeline_item_inspector_header.text().startswith("SELECTED: VISUAL FX")
+        assert window.timeline_item_inspector_header.text().startswith("Effect: Impact")
 
+        # The narrator has a page of its own, and the video has none.
         window.editor_asset_clip_selected("VOICEOVER", "voice")
-        assert window.timeline_item_inspector_header.text().startswith("SELECTED: VOICEOVER")
-        assert window.timeline_inspector_start.isHidden()
-        assert "Read-only narration" in window.timeline_item_inspector_summary.text()
+        assert window.timeline_item_inspector.isHidden()
+        assert not window.tool_tabs.showing_selected_item()
 
+        window.editor_asset_clip_selected("SFX", "sfx")
         window.editor_asset_clip_selected("SOURCE", "")
-        assert window.timeline_item_inspector_header.text().startswith("SELECTED: SOURCE")
-        assert "Read-only source selection" in window.timeline_item_inspector_summary.text()
+        assert window.timeline_item_inspector.isHidden()
 
         window.timeline.assetClipSelected.emit("", "")
         assert window.timeline_item_inspector.isHidden()

@@ -10,6 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from persistent_title import forget_persistent_title_text
 from safe_io import read_json_recovering, write_json_atomic
 
 try:
@@ -140,6 +141,7 @@ def set_editor_plan_context(
 
     if clear_clips_on_change and not matches:
         plan["clips"] = []
+        forget_persistent_title_text(plan)
 
     plan["source_video"] = str(
         source_video or ""

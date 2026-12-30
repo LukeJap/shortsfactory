@@ -302,18 +302,17 @@ class BatchClipsMixin:
         row.setSpacing(8)
 
         self.batch_clips_spinbox = QSpinBox()
-        self.batch_clips_spinbox.setObjectName("CompactSpinBox")
+        self.batch_clips_spinbox.setFixedWidth(62)
+        self.batch_clips_spinbox.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.batch_clips_spinbox.setRange(launcher.MIN_CLIPS, launcher.MAX_CLIPS)
         self.batch_clips_spinbox.setValue(launcher.MAX_CLIPS)
-        self.batch_clips_spinbox.setToolTip("How many finished Shorts to make (1-10).")
+        self.batch_clips_spinbox.setToolTip("How many Shorts to make, 1 to 10.")
         self.batch_clips_spinbox.valueChanged.connect(self._update_batch_clips_button_text)
 
         self.batch_clips_button = QPushButton()
-        self.batch_clips_button.setObjectName("AIButton")
         self.batch_clips_button.setToolTip(
-            "Find the best clips and render each as a finished Short into its own "
-            "folder (batches/). Uses the signature profile. Needs the transcript "
-            "from Find Best Clips."
+            "Finds the best clips and makes a finished Short of each one, "
+            "in its own folder inside batches."
         )
         self.batch_clips_button.clicked.connect(self.start_batch_clips)
 
@@ -332,7 +331,7 @@ class BatchClipsMixin:
 
     def _update_batch_clips_button_text(self, *_args) -> None:
         count = self.batch_clips_spinbox.value()
-        self.batch_clips_button.setText(f"Make {count} Clip{'s' if count != 1 else ''}")
+        self.batch_clips_button.setText(f"Make {count} finished Short{'s' if count != 1 else ''}")
 
     # -- busy state --------------------------------------------------
     def batch_is_running(self) -> bool:
@@ -392,9 +391,8 @@ class BatchClipsMixin:
                 self,
                 QMessageBox.Icon.Information,
                 "Make Clips",
-                "This episode has no transcript yet.\n\n"
-                "Click ✦ Find Best Clips first -- it transcribes the source and "
-                "caches the result -- then Make Clips can reuse it.",
+                "Press Find the best clips first. ShortsFactory has to listen to "
+                "the episode before it can make Shorts from it.",
             )
             return
 

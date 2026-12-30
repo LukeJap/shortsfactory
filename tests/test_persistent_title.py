@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from editor_asset_plan import load_editor_asset_plan, save_editor_asset_plan
+from editor_asset_plan import set_editor_plan_context
 from persistent_title import (
     persistent_title_ass,
     persistent_title_from_plan,
@@ -82,3 +83,18 @@ def test_standard_export_passes_title_layer_without_any_preview_ui(monkeypatch):
     assert "--title" in command
     assert render.path_for_command(render.PERSISTENT_TITLE_ASS_PATH) in command
     assert "YouTubeShortsMockOverlay" not in " ".join(command)
+
+
+def test_a_new_clip_starts_without_the_last_clip_s_title_but_in_the_same_place():
+    plan = {"version": 1, "clips": []}
+    set_editor_plan_context(plan, "episode.mp4", 10, 40)
+    set_persistent_title_on_plan(plan, "Gary chooses Patrick")
+    set_persistent_title_transform_on_plan(plan, y=0.3)
+
+    set_editor_plan_context(plan, "episode.mp4", 12, 40, clear_clips_on_change=False)
+    assert persistent_title_from_plan(plan) == "Gary chooses Patrick"  # only trimmed
+
+    set_editor_plan_context(plan, "episode.mp4", 90, 130, clear_clips_on_change=True)
+    assert persistent_title_from_plan(plan) == ""
+    set_persistent_title_on_plan(plan, "Another clip")
+    assert persistent_title_state_from_plan(plan)["y"] == 0.3

@@ -134,6 +134,7 @@ from recap_media.freshness import (
     content_hash,
     final_recap_record,
     narration_segments,
+    narration_to_record,
     outdated_recap_steps,
     sequence_inputs_hash,
 )
@@ -163,12 +164,11 @@ from ..settings_keys import (
     RECAP_SOURCE_PITCH_SEMITONES,
     RECAP_SCRIPT_SOURCE,
     RECAP_SPEED,
-    RECAP_TARGET_DURATION_SECONDS,
     RECAP_VOICE,
 )
 from .. import audio_debug
 from ..constants import ROOT
-from ..helpers import run_with_wait_box, show_message
+from ..helpers import counted, format_clock, run_with_wait_box, show_message
 
 
 def recap_script_picker_start_directory(window) -> Path:
@@ -344,10 +344,10 @@ class RecapMixin:
             0.8,
             min(1.2, self.recap_narration_speed),
         )
-        if hasattr(self, "recap_speed_combo"):
-            self.recap_speed_combo.blockSignals(True)
-            self.recap_speed_combo.setCurrentText(f"{self.recap_speed:.2f}x")
-            self.recap_speed_combo.blockSignals(False)
+        if hasattr(self, "recap_speed_slider"):
+            self.recap_speed_slider.blockSignals(True)
+            self.recap_speed_slider.setValue(self.recap_speed)
+            self.recap_speed_slider.blockSignals(False)
         if hasattr(self, "recap_narration_speed_spinbox"):
             self.recap_narration_speed_spinbox.blockSignals(True)
             self.recap_narration_speed_spinbox.setValue(self.recap_narration_speed)
@@ -376,16 +376,6 @@ class RecapMixin:
 
     def set_standard_short_mode(self):
         self.set_recap_mode("standard")
-
-    def _configure_recap_source_area(self, recap_mode: bool):
-        """Keep the shared source picker useful without crowding recap controls."""
-
-        if not hasattr(self, "drop_zone"):
-            return
-        self.drop_zone.setMinimumHeight(220)
-        self.drop_zone.setMaximumHeight(240)
-        if hasattr(self, "source_layout"):
-            self.source_layout.setStretchFactor(self.drop_zone, 0)
 
     def _bind_recap_context(self, context: RecapArtifactContext):
         """Make this the active recap, starting from its own sound settings.
@@ -428,7 +418,7 @@ class RecapMixin:
     def _active_recap_artifact_context(self) -> RecapArtifactContext:
         source = getattr(self, "video_path", None)
         if not isinstance(source, Path):
-            raise RecapInputError("Load a source video to begin AI Recap.")
+            raise RecapInputError("Open an episode first.")
 
         source = source.expanduser().resolve(strict=False)
         active = getattr(self, "recap_artifact_context", None)
@@ -470,7 +460,6 @@ class RecapMixin:
         """Switch workflow pages without resetting normal-short state."""
 
         recap_mode = mode == "recap"
-        self._configure_recap_source_area(recap_mode)
         if all(
             hasattr(self, attribute)
             for attribute in (
@@ -492,6 +481,8 @@ class RecapMixin:
         if hasattr(self, "standard_short_button"):
             self.standard_short_button.setChecked(not recap_mode)
         self.recap_mode = "recap" if recap_mode else "standard"
+        if hasattr(self, "tool_tabs"):
+            self.show_mode_tabs(self.recap_mode)
         if hasattr(self, "apply_standard_video_speed_preview"):
             self.apply_standard_video_speed_preview()
         if hasattr(self, "stop_standard_pitch_preview"):
@@ -506,6 +497,33 @@ class RecapMixin:
         audio_debug.dump(self, f"after set_recap_mode({self.recap_mode})")
         if recap_mode:
             self.refresh_recap_status()
+            self.check_saved_recap_script()
+        elif getattr(self, "recap_editor_mode", False):
+            # The player holds the built recap, which is no use for a Short.
+            episode = self._recap_episode_source()
+            if episode is not None and episode.is_file():
+                self.load_video(episode)
+
+    def check_saved_recap_script(self):
+        """Pick up this episode's saved script without being asked, and without
+        a pop-up when there isn't a usable one."""
+
+        if getattr(self, "recap_script_valid", False) or not isinstance(
+            getattr(self, "video_path", None), Path
+        ):
+            return
+        try:
+            context = self._active_recap_artifact_context()
+            if not context.recap_script_path.is_file():
+                return
+            inputs = load_recap_inputs(
+                context.episode_identity_path,
+                context.verified_story_map_path,
+                context.recap_script_path,
+            )
+        except RecapInputError:
+            return
+        self._use_checked_recap_inputs(inputs)
 
     def _set_recap_status(self, message: str, state: str = "ready"):
         if not hasattr(self, "recap_status_label"):
@@ -517,14 +535,10 @@ class RecapMixin:
         style.polish(self.recap_status_label)
 
     def _set_recap_episode_context(self, episode_identity: dict | None = None):
-        if hasattr(self, "recap_source_label"):
-            source = self._recap_episode_source()
-            source_text = source.name if isinstance(source, Path) else "current input source"
-            self.recap_source_label.setText(f"Source: {source_text}")
         if not hasattr(self, "recap_episode_label"):
             return
         if not episode_identity:
-            self.recap_episode_label.setText("Episode: not checked")
+            self.recap_episode_label.setText("")
             return
         title = str(
             episode_identity.get("episode_title")
@@ -532,9 +546,7 @@ class RecapMixin:
             or "verified"
         )
         series = str(episode_identity.get("title") or "").strip()
-        detail = f"Identity verified: {title}"
-        if series and title != series:
-            detail += f" ({series})"
+        detail = f"{series}, {title}" if series and title != series else title
         self.recap_episode_label.setText(detail)
 
     @staticmethod
@@ -557,15 +569,13 @@ class RecapMixin:
             return
         self.recap_script_preview.clear()
         if not script:
-            if hasattr(self.recap_script_preview, "setFixedHeight"):
-                self.recap_script_preview.setFixedHeight(150)
             return
         segments = sorted(script.get("segments", []), key=lambda item: item["order"])
         for segment in segments:
             block_type = segment.get("block_type", "narration")
             if block_type == "narration":
                 text = " ".join(str(segment.get("text", "")).split())
-                summary = f"{segment['order']:02d}  {segment['segment_id']}  Narration\n{text}"
+                summary = text
             else:
                 candidate = next(
                     iter(
@@ -574,19 +584,13 @@ class RecapMixin:
                     ),
                     {},
                 )
-                start = candidate.get("start", "?")
-                end = candidate.get("end", "?")
-                summary = (
-                    f"{segment['order']:02d}  {segment['segment_id']}  Source Moment\n"
-                    f"Beat {', '.join(segment.get('beat_ids', []))}  {start}-{end}"
-                )
+                summary = "From the episode"
+                if "start" in candidate and "end" in candidate:
+                    start, end = (
+                        format_clock(float(candidate[key]) * 1000) for key in ("start", "end")
+                    )
+                    summary += f", {start} to {end}"
             self.recap_script_preview.addItem(summary)
-        if hasattr(self.recap_script_preview, "setFixedHeight"):
-            row_height = max(self.recap_script_preview.sizeHintForRow(0), 36)
-            visible_rows = min(len(segments), 15)
-            self.recap_script_preview.setFixedHeight(
-                max(150, row_height * visible_rows + 8)
-            )
 
     def _set_recap_script_source(self, source: str):
         if source not in {"local", "external"}:
@@ -594,56 +598,22 @@ class RecapMixin:
         self.recap_script_source = source
         if hasattr(self, "settings"):
             self.settings.setValue(RECAP_SCRIPT_SOURCE, source)
-        self._sync_recap_script_source_combo()
-
-    def _sync_recap_script_source_combo(self):
-        if hasattr(self, "recap_script_source_combo"):
-            desired = (
-                "Import AI Script"
-                if getattr(self, "recap_script_source", "local") == "external"
-                else "Local AI"
-            )
-            self.recap_script_source_combo.blockSignals(True)
-            self.recap_script_source_combo.setCurrentText(desired)
-            self.recap_script_source_combo.blockSignals(False)
-
-    def select_local_recap_script(self):
-        self._set_recap_script_source("local")
-        self.recap_active_script = None
-        self.recap_active_inputs = None
-        self.recap_script_valid = False
-        self._refresh_recap_script_preview(None)
-        self._set_recap_status(
-            "Script source: Local AI. Validate Script to use the current recap script."
-        )
-        if hasattr(self, "generate_recap_sequence_button"):
-            self.generate_recap_sequence_button.setEnabled(False)
-
-    def recap_script_source_changed(self, label: str):
-        if label == "Local AI":
-            self.select_local_recap_script()
-        elif label == "Import AI Script":
-            self.choose_external_recap_script()
-        elif label == "Paste Script":
-            self.open_recap_paste_dialog()
 
     def choose_external_recap_script(self):
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Import AI Recap Script",
+            "Choose a recap script",
             str(recap_script_picker_start_directory(self)),
             "JSON files (*.json)",
         )
         if path:
             self.import_external_recap_script(Path(path))
-        else:
-            self._sync_recap_script_source_combo()
 
     def open_recap_paste_dialog(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Paste AI Recap Script")
+        dialog.setWindowTitle("Paste a recap script")
         layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel("Schema-v2 recap JSON"))
+        layout.addWidget(QLabel("Paste the whole script here (JSON)."))
         editor = QPlainTextEdit()
         editor.setPlaceholderText('{"schema_version": 2, "segments": [...]}')
         layout.addWidget(editor)
@@ -655,8 +625,6 @@ class RecapMixin:
         layout.addWidget(buttons)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.import_pasted_recap_script(editor.toPlainText())
-        else:
-            self._sync_recap_script_source_combo()
 
     def _accepted_recap_context(self) -> tuple[dict, dict]:
         context = self._active_recap_artifact_context()
@@ -683,14 +651,11 @@ class RecapMixin:
         self.recap_active_inputs = RecapInputs(identity, story_map, script)
         self.recap_script_valid = True
         narration, source_moments = self._recap_block_counts(script)
-        block_count = len(script.get("segments", []))
         self._set_recap_episode_context(identity)
         self._refresh_recap_script_preview(script)
         self._set_recap_status(
-            "VALID\n"
-            f"{block_count} blocks\n"
-            f"{narration} narration / {source_moments} source moments\n"
-            "All beat IDs valid. Source moments grounded. Ready to generate."
+            f"Checked: {counted(narration, 'narrator part')} and "
+            f"{counted(source_moments, 'moment')} from the episode."
         )
         self.append_recap_log(
             f"External script selected: {narration} narration block(s), "
@@ -706,7 +671,7 @@ class RecapMixin:
         self._set_recap_status(message, "offline")
         self.append_recap_log(f"ERROR: {message}")
         if isinstance(self, QWidget):
-            show_message(self, QMessageBox.Icon.Warning, "AI Recap", message)
+            show_message(self, QMessageBox.Icon.Warning, "Recap", message)
 
     def import_external_recap_script(self, path: Path) -> bool:
         try:
@@ -725,7 +690,6 @@ class RecapMixin:
             )
         except RecapInputError as exc:
             self._show_recap_import_error(str(exc))
-            self._sync_recap_script_source_combo()
             return False
         self.recap_external_script_path = selected_path
         self._activate_valid_external_script(script, identity, story_map, context)
@@ -766,7 +730,7 @@ class RecapMixin:
                     self.recap_active_script, identity, story_map, context
                 )
                 return True
-            self._show_recap_import_error("Choose or paste an external recap script first.")
+            self._show_recap_import_error("Choose or paste a recap script first.")
             return False
 
         try:
@@ -779,6 +743,10 @@ class RecapMixin:
         except RecapInputError as exc:
             self._show_recap_import_error(str(exc))
             return False
+        self._use_checked_recap_inputs(inputs)
+        return True
+
+    def _use_checked_recap_inputs(self, inputs: RecapInputs):
         self.recap_active_inputs = inputs
         self.recap_active_script = inputs.recap_script
         self.recap_script_valid = True
@@ -786,14 +754,12 @@ class RecapMixin:
         self._set_recap_episode_context(inputs.episode_identity)
         self._refresh_recap_script_preview(inputs.recap_script)
         self._set_recap_status(
-            "Local AI script valid\n"
-            f"{narration} narration / {source_moments} source moments\n"
-            "Ready to generate."
+            f"Checked: {counted(narration, 'narrator part')} and "
+            f"{counted(source_moments, 'moment')} from the episode."
         )
         if hasattr(self, "generate_recap_sequence_button"):
             self.generate_recap_sequence_button.setEnabled(True)
         self.refresh_recap_editor_readiness()
-        return True
 
     def _active_recap_inputs(self):
         active_inputs = getattr(self, "recap_active_inputs", None)
@@ -861,6 +827,8 @@ class RecapMixin:
                 warnings = []
         label.setText("\n".join(warnings))
         label.setVisible(bool(warnings))
+        if hasattr(self, "refresh_recap_steps"):
+            self.refresh_recap_steps()
 
     def refresh_recap_editor_readiness(self) -> bool:
         """Enable opening only for a source-bound, compatible persisted Recap."""
@@ -1109,10 +1077,7 @@ class RecapMixin:
         self._set_recap_episode_context()
         if not isinstance(getattr(self, "video_path", None), Path):
             self._set_recap_episode_context(None)
-            self._set_recap_status(
-                "Load a source video to begin AI Recap.",
-                "offline",
-            )
+            self._set_recap_status("Open an episode first.", "offline")
             if hasattr(self, "generate_recap_sequence_button"):
                 self.generate_recap_sequence_button.setEnabled(False)
         else:
@@ -1123,10 +1088,7 @@ class RecapMixin:
                 self.generate_recap_sequence_button.setEnabled(False)
             else:
                 self._set_recap_episode_context(identity)
-                source = "External" if self.recap_script_source == "external" else "Local AI"
-                self._set_recap_status(
-                    f"Identity verified. Script source: {source}. Validate Script to continue."
-                )
+                self._set_recap_status("Choose a recap script for this episode.")
                 self.generate_recap_sequence_button.setEnabled(
                     bool(getattr(self, "recap_script_valid", False))
                 )
@@ -1170,17 +1132,17 @@ class RecapMixin:
         readiness = provider.readiness()
         if readiness.get("state") != "online":
             message = (
-                "Orpheus-FastAPI isn't reachable "
-                f"({readiness.get('message', 'unknown error')}). "
-                "Start the local Orpheus server and try again."
+                "The narrator's voice server (Orpheus) isn't running. "
+                "Start it, then try again. "
+                f"({readiness.get('message', 'unknown error')})"
             )
             self.append_recap_log(f"ERROR: {message}")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Warning, "Preview Voice", message)
+                show_message(self, QMessageBox.Icon.Warning, "Narrator", message)
             return
 
         self.recap_voice_preview_button.setEnabled(False)
-        self.recap_voice_preview_button.setText("Generating...")
+        self.recap_voice_preview_button.setText("Working…")
         QCoreApplication.processEvents()
 
         try:
@@ -1194,27 +1156,20 @@ class RecapMixin:
         except OrpheusError as exc:
             self.append_recap_log(f"ERROR: Voice preview failed: {exc}")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Warning, "Preview Voice", str(exc))
+                show_message(self, QMessageBox.Icon.Warning, "Narrator", str(exc))
             return
         finally:
             self.recap_voice_preview_button.setEnabled(True)
-            self.recap_voice_preview_button.setText("▶ Preview")
+            self.recap_voice_preview_button.setText("Listen")
 
         self.append_recap_log(f"Playing {voice!r} voice preview.")
         self.sfx_preview.set_master_volume(self.preview_volume / 100)
         self.sfx_preview.play(preview_path)
 
-    def recap_target_duration_changed(self, value: int):
-
-        self.recap_target_duration_seconds = max(10, int(value))
-        self.settings.setValue(
-            RECAP_TARGET_DURATION_SECONDS, self.recap_target_duration_seconds
-        )
-
-    def recap_speed_changed(self, value: str):
+    def recap_speed_changed(self, value: float):
         try:
-            speed = float(str(value).strip().removesuffix("x"))
-        except ValueError:
+            speed = float(value)
+        except (TypeError, ValueError):
             speed = 1.5
         self.recap_speed = speed
         self.settings.setValue(RECAP_SPEED, speed)
@@ -1274,7 +1229,7 @@ class RecapMixin:
             message = "Generate the recap sequence and narration before rendering."
             self.append_recap_log(f"ERROR: {message}")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Information, "Create AI Recap", message)
+                show_message(self, QMessageBox.Icon.Information, "Recap", message)
             return False
 
         try:
@@ -1285,7 +1240,7 @@ class RecapMixin:
             message = str(exc)
             self.append_recap_log(f"ERROR: Recap render setup failed: {message}")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Warning, "Create AI Recap", message)
+                show_message(self, QMessageBox.Icon.Warning, "Recap", message)
             return False
 
         audio_settings = self._persist_recap_audio_settings()
@@ -1300,7 +1255,7 @@ class RecapMixin:
             message = "No active narration blocks are available for recap rendering."
             self.append_recap_log(f"ERROR: {message}")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Warning, "Create AI Recap", message)
+                show_message(self, QMessageBox.Icon.Warning, "Recap", message)
             return False
 
         self.append_recap_log("Preparing recap render assets...")
@@ -1545,7 +1500,7 @@ class RecapMixin:
             message = str(exc)
             self.append_recap_log(f"ERROR: Recap render failed: {message}")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Warning, "Create AI Recap", message)
+                show_message(self, QMessageBox.Icon.Warning, "Recap", message)
             return False
 
         self.append_recap_log(f"Final recap complete: {output_path}")
@@ -1562,7 +1517,7 @@ class RecapMixin:
             inputs = self._active_recap_inputs()
         except RecapInputError as exc:
             self.append_recap_log(f"ERROR: {exc}")
-            show_message(self, QMessageBox.Icon.Warning, "Create AI Recap", str(exc))
+            show_message(self, QMessageBox.Icon.Warning, "Recap", str(exc))
             return False
 
         narration_durations = load_voiceover_durations(context.voiceover_manifest_path)
@@ -1609,9 +1564,9 @@ class RecapMixin:
 
     def open_recap_in_editor(self):
         if not getattr(self, "recap_sequence", None):
-            self.append_recap_log("Generate a recap sequence first.")
+            self.append_recap_log("Build the recap first (step 2).")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Information, "AI Recap", "Generate a recap sequence first.")
+                show_message(self, QMessageBox.Icon.Information, "Recap", "Build the recap first (step 2).")
             return
         try:
             context = self._active_recap_artifact_context()
@@ -1650,7 +1605,7 @@ class RecapMixin:
             message = f"Caption-free Recap editor base is unavailable: {exc}"
             self.append_recap_log(f"ERROR: {message}")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Warning, "Open in Editor", message)
+                show_message(self, QMessageBox.Icon.Warning, "Recap", message)
             return
 
         duration = recap_final_duration_seconds(
@@ -1779,7 +1734,7 @@ class RecapMixin:
         self.render_log.append("=== AI RECAP EDITOR EXPORT ===")
         self.render_log.append("Consuming current Recap editor entities; no Standard Short planning will run.")
         self.generate_button.setEnabled(False)
-        self.generate_button.setText("Rendering Recap...")
+        self.generate_button.setText("Exporting…")
         self.find_clips_button.setEnabled(False)
         self.music_button.setEnabled(False)
 
@@ -1816,7 +1771,7 @@ class RecapMixin:
 
         context = self._active_recap_artifact_context()
         self.generate_button.setEnabled(True)
-        self.generate_button.setText("Generate Again")
+        self.generate_button.setText("Export")
         self.find_clips_button.setEnabled(self.video_path is not None)
         self.music_button.setEnabled(True)
         self.finish_render_progress(True)
@@ -1876,10 +1831,10 @@ class RecapMixin:
     def generate_recap_voiceover(self) -> bool:
 
         if not getattr(self, "recap_sequence", None):
-            message = "Generate the recap sequence first."
+            message = "Build the recap first (step 2)."
             self.append_recap_log(f"ERROR: {message}")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Information, "Create AI Recap", message)
+                show_message(self, QMessageBox.Icon.Information, "Recap", message)
             return False
 
         # Same context-sync step generate_sfx()/generate_visual_assets()
@@ -1898,7 +1853,7 @@ class RecapMixin:
             message = str(exc)
             self.append_recap_log(f"ERROR: {message}")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Warning, "Create AI Recap", message)
+                show_message(self, QMessageBox.Icon.Warning, "Recap", message)
             return False
 
         narration_segments_to_record = narration_segments(inputs.recap_script)
@@ -1906,24 +1861,32 @@ class RecapMixin:
             message = "The recap script has no narration blocks to synthesize."
             self.append_recap_log(f"ERROR: {message}")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Warning, "Create AI Recap", message)
+                show_message(self, QMessageBox.Icon.Warning, "Recap", message)
             return False
 
-        self.append_recap_log("Checking Orpheus...")
         provider = OrpheusProvider()
-        readiness = provider.readiness()
-        if readiness.get("state") != "online":
-            message = (
-                "Orpheus-FastAPI isn't reachable "
-                f"({readiness.get('message', 'unknown error')}). "
-                "Start the local Orpheus server and try again."
-            )
-            self.append_recap_log(f"ERROR: {message}")
-            if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Warning, "Create AI Recap", message)
-            return False
+        # Parts already recorded are reused, so a finished recap can be built
+        # again without the voice server running.
+        if narration_to_record(
+            context,
+            inputs,
+            voice=self.recap_voice,
+            narration_speed=self._recap_audio_settings()["narration_speed"],
+        ):
+            self.append_recap_log("Checking Orpheus...")
+            readiness = provider.readiness()
+            if readiness.get("state") != "online":
+                message = (
+                    "The narrator's voice server (Orpheus) isn't running. "
+                    "Start it, then try again. "
+                    f"({readiness.get('message', 'unknown error')})"
+                )
+                self.append_recap_log(f"ERROR: {message}")
+                if isinstance(self, QWidget):
+                    show_message(self, QMessageBox.Icon.Warning, "Recap", message)
+                return False
 
-        self.append_recap_log("Orpheus ready.")
+            self.append_recap_log("Orpheus ready.")
         self.generate_recap_voiceover_button.setEnabled(False)
         if hasattr(self, "generate_recap_sequence_button"):
             self.generate_recap_sequence_button.setEnabled(False)
@@ -1970,7 +1933,7 @@ class RecapMixin:
             message = f"Voiceover synthesis failed: {exc}"
             self.append_recap_log(f"ERROR: {message}")
             if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Warning, "Create AI Recap", message)
+                show_message(self, QMessageBox.Icon.Warning, "Recap", message)
             self.generate_recap_voiceover_button.setEnabled(True)
             if hasattr(self, "generate_recap_sequence_button"):
                 self.generate_recap_sequence_button.setEnabled(
@@ -2034,11 +1997,23 @@ class RecapMixin:
         for clip in clips_of_kind(self.editor_asset_plan, "VOICEOVER"):
             if clip.get("deleted"):
                 continue
-            state = "" if clip.get("active", True) else " [disabled]"
+            state = "" if clip.get("active", True) else "  (muted)"
             label = clip.get("label", clip.get("id", "?"))
-            self.recap_voiceover_list.addItem(f"{clip.get('id', '')}{state}: {label}")
+            self.recap_voiceover_list.addItem(f"{label}{state}")
+        self.recap_parts.setVisible(self.recap_voiceover_list.count() > 0)
+        self.recap_parts_note.setVisible(self.recap_voiceover_list.count() == 0)
 
         self.update_recap_voiceover_context()
+
+    def select_recap_voiceover_row(self, clip_id: str | None):
+        clips = [
+            clip
+            for clip in clips_of_kind(self.editor_asset_plan, "VOICEOVER")
+            if not clip.get("deleted")
+        ]
+        for row, clip in enumerate(clips):
+            if str(clip.get("id", "")) == str(clip_id or ""):
+                self.recap_voiceover_list.setCurrentRow(row)
 
     def selected_recap_voiceover_clip(self) -> dict | None:
 
@@ -2064,14 +2039,14 @@ class RecapMixin:
             self.recap_voiceover_delete_button.setEnabled(False)
             self.recap_voiceover_regenerate_button.setEnabled(False)
             self.recap_voiceover_volume_slider.setEnabled(False)
-            self.recap_voiceover_toggle_button.setText("Disable")
+            self.recap_voiceover_toggle_button.setText("Mute")
             return
 
         self.recap_voiceover_toggle_button.setEnabled(True)
         self.recap_voiceover_delete_button.setEnabled(True)
         self.recap_voiceover_regenerate_button.setEnabled(True)
         self.recap_voiceover_toggle_button.setText(
-            "Enable" if clip.get("active", True) is False else "Disable"
+            "Unmute" if clip.get("active", True) is False else "Mute"
         )
 
         try:
@@ -2175,7 +2150,7 @@ class RecapMixin:
 
         if result.error:
             self.append_recap_log(f"ERROR regenerating {clip['id']}: {result.error}")
-            show_message(self, QMessageBox.Icon.Warning, "Create AI Recap", result.error)
+            show_message(self, QMessageBox.Icon.Warning, "Recap", result.error)
             return
 
         start = float(clip.get("start", 0.0) or 0.0)
@@ -2188,5 +2163,5 @@ class RecapMixin:
 
         self.append_recap_log(
             f"Regenerated {clip['id']} ({result.duration_seconds:.2f}s). "
-            "Run Generate Voiceover again to fully repack later segments' timing."
+            "Build again to fit the later parts to its new length."
         )

@@ -301,10 +301,7 @@ class CaptionPreviewMixin:
         )
         label.setMouseTracking(True)
         label.setCursor(Qt.CursorShape.OpenHandCursor)
-        label.setToolTip(
-            "Drag to reposition captions in the final render.\n"
-            "Double-click to correct this line's transcript text."
-        )
+        label.setToolTip("Drag to move the captions. Double-click to fix the words.")
         label.setStyleSheet(
             "QLabel#CaptionPreviewOverlay { background: transparent; border: none; padding: 0px; }"
         )

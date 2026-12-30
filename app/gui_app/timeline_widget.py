@@ -12,10 +12,11 @@ gui_app package.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal, QPoint
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygon
+from PySide6.QtGui import QFont, QPainter, QPen, QPolygon
 from PySide6.QtWidgets import QSizePolicy, QSlider
 
-from .helpers import format_precise_time, format_time
+from . import theme
+from .helpers import format_clock, format_precise_time
 
 
 class SuggestionSlider(QSlider):
@@ -55,7 +56,22 @@ class SuggestionSlider(QSlider):
 
     # Reserve a small breathing room below the last lane. The lane stack
     # itself remains defined exclusively by ``lane_geometry``.
-    LANE_STACK_BOTTOM_PADDING = 17
+    LANE_STACK_BOTTOM_PADDING = 8
+    LEFT_MARGIN = 104
+    RIGHT_MARGIN = 24
+    # Top to bottom: lane, the name beside it, its height.
+    LANES = (
+        ("source", "Video", 56),
+        ("visual", "Visuals", 38),
+        ("sfx", "Sound", 38),
+        ("emoji", "Emoji", 38),
+        ("voiceover", "Narrator", 38),
+    )
+    # These two only take up room when there is something in them.
+    OPTIONAL_LANES = {
+        "visual": {"RECAP_VISUAL_FX", "RECAP_MOTION"},
+        "voiceover": {"VOICEOVER"},
+    }
 
     assetClipDoubleClicked = Signal(
         str,
@@ -112,16 +128,13 @@ class SuggestionSlider(QSlider):
         self.fx_ranges: list[tuple[int, int]] = []
         self.graphic_ranges: list[tuple[int, int]] = []
         self.caption_impact_ranges: list[tuple[int, int]] = []
-        self.visual_ranges: list[tuple[int, int]] = []
-        self.selected_visual_range: tuple[int, int] | None = None
+        self.shown_lanes = {"source", "sfx", "emoji"}
 
         self.setMouseTracking(
             True
         )
 
-        # The painted lane geometry is fixed. Letting this slider expand
-        # vertically turns spare right-column space into an empty canvas
-        # below VOICEOVER, so use the same geometry as its natural height.
+        # Exactly as tall as its lanes, so spare room goes to the panels above.
         self.setFixedHeight(self.required_lane_stack_height())
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding,
@@ -184,11 +197,11 @@ class SuggestionSlider(QSlider):
 
     def usable_rect(self) -> tuple[int, int, int]:
 
-        left = 92
+        left = self.LEFT_MARGIN
         right = max(
             left + 1,
             self.width()
-            - 14,
+            - self.RIGHT_MARGIN,
         )
         width = max(
             1,
@@ -201,38 +214,30 @@ class SuggestionSlider(QSlider):
         self,
     ) -> dict[str, int]:
 
-        ruler_top = 8
-        ruler_height = 24
-        ruler_bottom = ruler_top + ruler_height
-        lane_gap = 3
-        source_top = ruler_bottom + 5
-        lane_heights = {
-            "source": 40,
-            "visual": 34,
-            "sfx": 32,
-            "emoji": 36,
-            "voiceover": 42,
-        }
-        visual_top = source_top + lane_heights["source"] + lane_gap
-        sfx_top = visual_top + lane_heights["visual"] + lane_gap
-        emoji_top = sfx_top + lane_heights["sfx"] + lane_gap
-        voiceover_top = emoji_top + lane_heights["emoji"] + lane_gap
+        ruler_top, ruler_bottom, gap = 0, 32, 6
+        lanes = {"ruler_top": ruler_top, "ruler_bottom": ruler_bottom}
+        top = ruler_bottom + gap
+        for name, _label, height in self.LANES:
+            shown = name in self.shown_lanes
+            lanes[f"{name}_top"] = top
+            lanes[f"{name}_height"] = height if shown else 0
+            if shown:
+                top += height + gap
+        lanes["lane_bottom"] = top - gap
+        return lanes
 
-        return {
-            "ruler_top": ruler_top,
-            "ruler_bottom": ruler_bottom,
-            "source_top": source_top,
-            "source_height": lane_heights["source"],
-            "visual_top": visual_top,
-            "visual_height": lane_heights["visual"],
-            "sfx_top": sfx_top,
-            "sfx_height": lane_heights["sfx"],
-            "emoji_top": emoji_top,
-            "emoji_height": lane_heights["emoji"],
-            "voiceover_top": voiceover_top,
-            "voiceover_height": lane_heights["voiceover"],
-            "lane_bottom": voiceover_top + lane_heights["voiceover"],
-        }
+    def refresh_shown_lanes(self):
+        """Give a lane room only while it has something in it."""
+
+        kinds = {str(clip.get("kind", "") or "").upper() for clip in self.asset_clips}
+        shown = {name for name, _label, _height in self.LANES} - set(self.OPTIONAL_LANES)
+        shown |= {name for name, uses in self.OPTIONAL_LANES.items() if uses & kinds}
+        if self.motion_ranges or self.fx_ranges or self.graphic_ranges:
+            shown.add("visual")
+        if shown != self.shown_lanes:
+            self.shown_lanes = shown
+            self.setFixedHeight(self.required_lane_stack_height())
+        self.update()
 
     def lane_rect(self, lane_name: str) -> tuple[int, int]:
         """Return a named lane's shared vertical bounds."""
@@ -250,47 +255,6 @@ class SuggestionSlider(QSlider):
             self.lane_geometry()["lane_bottom"]
             + self.LANE_STACK_BOTTOM_PADDING
         )
-
-    def stacked_row_geometry(
-        self,
-        index: int,
-        row_count: int,
-        lane_top: int,
-        lane_height: int,
-    ) -> tuple[int, int]:
-
-        # Keep overlapping clips in non-overlapping rows inside one
-        # authoritative lane geometry model.
-        padding = 2
-        gap = 1
-        usable = max(
-            row_count * 4,
-            lane_height - padding * 2,
-        )
-        row_height = max(
-            4,
-            int(
-                (
-                    usable
-                    - gap
-                    * (
-                        row_count
-                        - 1
-                    )
-                )
-                / row_count
-            ),
-        )
-        y = (
-            lane_top
-            + padding
-            + index
-            * (
-                row_height
-                + gap
-            )
-        )
-        return y, row_height
 
     def emit_viewport_changed(self):
 
@@ -950,13 +914,11 @@ class SuggestionSlider(QSlider):
         )
 
         lanes = self.lane_geometry()
-        marker_y = lanes["source_top"] + lanes["source_height"] - 15
-
         return (
             x1,
-            float(marker_y),
+            float(lanes["source_top"] + 8),
             width,
-            12.0,
+            float(lanes["source_height"] - 16),
         )
 
     def suggestion_at_position(
@@ -988,6 +950,20 @@ class SuggestionSlider(QSlider):
 
         return None
 
+    def wider_than_suggestion_at(self, x: float, y: float) -> bool:
+        """The current clip surrounds a suggested one here (the whole video is
+        the clip until one is picked), so a click means the suggestion."""
+
+        index = self.suggestion_at_position(x, y)
+        if index is None:
+            return False
+        start, end, _score = self.suggested_ranges[index]
+        return (
+            self.selection_start <= start
+            and end <= self.selection_end
+            and (start, end) != (self.selection_start, self.selection_end)
+        )
+
     def source_clip_geometry(
         self,
     ) -> tuple[float, float, float, float] | None:
@@ -1005,11 +981,8 @@ class SuggestionSlider(QSlider):
 
         x1, x2 = geometry
         lanes = self.lane_geometry()
-        top = lanes["source_top"] + 5
-        height = max(
-            24,
-            lanes["source_height"] - 10,
-        )
+        top = lanes["source_top"]
+        height = lanes["source_height"]
 
         return (
             x1,
@@ -1654,6 +1627,12 @@ class SuggestionSlider(QSlider):
             position.y(),
         )
 
+        if (
+            source_part == "body"
+            and self.wider_than_suggestion_at(position.x(), position.y())
+        ):
+            source_part = None
+
         if source_part is not None:
 
             self.selected_asset_clip_id = None
@@ -2280,7 +2259,7 @@ class SuggestionSlider(QSlider):
             if int(end) > int(start)
         ]
 
-        self.update()
+        self.refresh_shown_lanes()
 
 
     def set_fx_ranges(
@@ -2294,7 +2273,7 @@ class SuggestionSlider(QSlider):
             if int(end) > int(start)
         ]
 
-        self.update()
+        self.refresh_shown_lanes()
 
 
     def set_graphic_ranges(
@@ -2308,7 +2287,7 @@ class SuggestionSlider(QSlider):
             if int(end) > int(start)
         ]
 
-        self.update()
+        self.refresh_shown_lanes()
 
 
     def set_caption_impact_ranges(
@@ -2321,45 +2300,6 @@ class SuggestionSlider(QSlider):
             for start, end in ranges
             if int(end) > int(start)
         ]
-
-        self.update()
-
-
-    def set_visual_ranges(
-        self,
-        ranges: list[tuple[int, int]],
-    ):
-
-        self.visual_ranges = [
-            (int(start), int(end))
-            for start, end in ranges
-            if int(end) > int(start)
-        ]
-
-        self.update()
-
-
-    def set_selected_visual_range(
-        self,
-        start_ms: int | None,
-        end_ms: int | None = None,
-    ):
-
-        if (
-            start_ms is None
-            or end_ms is None
-            or int(end_ms) <= int(start_ms)
-        ):
-            self.selected_visual_range = None
-        else:
-            self.selected_visual_range = (
-                int(
-                    start_ms
-                ),
-                int(
-                    end_ms
-                ),
-            )
 
         self.update()
 
@@ -2395,7 +2335,7 @@ class SuggestionSlider(QSlider):
         ):
             self.selected_asset_clip_id = None
 
-        self.update()
+        self.refresh_shown_lanes()
 
 
     def set_selected_asset_clip(
@@ -2422,12 +2362,10 @@ class SuggestionSlider(QSlider):
         self.fx_ranges = []
         self.graphic_ranges = []
         self.caption_impact_ranges = []
-        self.visual_ranges = []
-        self.selected_visual_range = None
         self.asset_clips = []
         self.selected_asset_clip_id = None
 
-        self.update()
+        self.refresh_shown_lanes()
 
 
     def major_tick_interval(self) -> int:
@@ -2470,1090 +2408,201 @@ class SuggestionSlider(QSlider):
 
         return 3600000
 
-    def draw_range(
-        self,
-        painter: QPainter,
-        start_ms: int,
-        end_ms: int,
-        y: int,
-        height: int,
-        color: QColor,
-        selected: bool = False,
-        min_width: int = 2,
-    ):
+    CLIP_COLORS = {"SFX": "sound", "EMOJI": "emoji", "VOICEOVER": "narrator"}
 
-        geometry = self.range_to_geometry(
-            int(
-                start_ms
-            ),
-            int(
-                end_ms
-            ),
-        )
+    def draw_range(self, painter, start_ms, end_ms, y, height, color, min_width=2):
+        geometry = self.range_to_geometry(int(start_ms), int(end_ms))
+        if geometry is not None:
+            x1, x2 = geometry
+            painter.fillRect(int(x1), int(y), max(min_width, int(x2 - x1)), int(height), color)
 
+    def draw_asset_clip(self, painter: QPainter, clip: dict):
+
+        geometry = self.asset_clip_geometry(clip)
         if geometry is None:
             return
-
-        x1, x2 = geometry
-
-        if selected:
-            painter.setPen(
-                QColor(
-                    222,
-                    216,
-                    202,
-                    235,
-                )
-            )
-        else:
-            painter.setPen(
-                Qt.PenStyle.NoPen
-            )
-        painter.setBrush(
-            color
-        )
-        painter.drawRoundedRect(
-            int(
-                x1
-            ),
-            y,
-            max(
-                min_width,
-                int(
-                    x2
-                    - x1
-                ),
-            ),
-            height,
-            2,
-            2,
-        )
-
-    def draw_asset_clip(
-        self,
-        painter: QPainter,
-        clip: dict,
-    ):
-
-        geometry = self.asset_clip_geometry(
-            clip
-        )
-        if geometry is None:
-            return
-
-        clip_x, clip_y, clip_width, clip_height = geometry
-        kind = str(
-            clip.get(
-                "kind",
-                "",
-            )
-            or ""
-        ).upper()
-        selected = str(
-            clip.get(
-                "id",
-                "",
-            )
-            or ""
-        ) == str(
-            self.selected_asset_clip_id
-            or ""
-        )
-        hovered = str(
-            clip.get(
-                "id",
-                "",
-            )
-            or ""
-        ) == str(
-            self.hovered_asset_clip_id
-            or ""
-        )
-        active = clip.get(
-            "active",
-            True,
-        ) is not False
-
+        x, y, width, height = (int(value) for value in geometry)
+        kind = str(clip.get("kind", "") or "").upper()
+        clip_id = str(clip.get("id", "") or "")
+        selected = bool(clip_id) and clip_id == self.selected_asset_clip_id
+        hovered = bool(clip_id) and clip_id == self.hovered_asset_clip_id
+        active = clip.get("active", True) is not False
         if kind == "EMOJI" and not self.emoji_feature_enabled:
             active = False
 
-        if kind == "SFX":
-            fill = QColor(
-                226,
-                132,
-                58,
-                238 if active else 88,
-            )
-            edge = QColor(
-                255,
-                216,
-                156,
-                245,
-            )
-        elif kind == "EMOJI":
-            fill = QColor(
-                224,
-                186,
-                46,
-                238 if active else 88,
-            )
-            edge = QColor(
-                255,
-                236,
-                168,
-                245,
-            )
-        elif kind == "VOICEOVER":
-            fill = QColor(
-                86,
-                156,
-                224,
-                238 if active else 88,
-            )
-            edge = QColor(
-                186,
-                219,
-                255,
-                245,
-            )
-        else:
-            fill = QColor(
-                72,
-                196,
-                129,
-                235 if active else 80,
-            )
-            edge = QColor(
-                218,
-                255,
-                228,
-                235,
-            )
+        color = self.CLIP_COLORS.get(kind, "visual")
+        painter.fillRect(x, y, width, height, theme.color(color, 255 if active else 70))
+        if selected or hovered or kind == "VOICEOVER":
+            edge = "ink" if selected or hovered else "main"
+            thick = 3 if selected else 2
+            painter.setPen(QPen(theme.color(edge), thick))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            inset = thick // 2
+            painter.drawRect(x + inset, y + inset, width - thick, height - thick)
 
-        painter.setPen(
-            QPen(edge, 2)
-            if selected
-            else QPen(
-                QColor(
-                    198,
-                    176,
-                    130,
-                    220,
-                )
-                if hovered
-                else QColor(
-                    54,
-                    44,
-                    36,
-                    190,
-                ),
-                1,
-            )
-        )
-        painter.setBrush(
-            fill
-        )
-        painter.drawRoundedRect(
-            int(
-                clip_x
-            ),
-            int(
-                clip_y
-            ),
-            int(
-                clip_width
-            ),
-            int(
-                clip_height
-            ),
-            3,
-            3,
-        )
-
-        grip_color = QColor(
-            255,
-            235,
-            205,
-            230 if active else 120,
-        )
-        painter.fillRect(
-            int(
-                clip_x
-            ),
-            int(
-                clip_y
-            ),
-            4,
-            int(
-                clip_height
-            ),
-            grip_color,
-        )
-        painter.fillRect(
-            int(
-                clip_x
-                + clip_width
-                - 4
-            ),
-            int(
-                clip_y
-            ),
-            4,
-            int(
-                clip_height
-            ),
-            grip_color,
-        )
-
-        if clip_width >= 42:
-            label = str(
-                clip.get(
-                    "label",
-                    kind or "CLIP",
-                )
-                or kind
-                or "CLIP"
-            ).upper()
+        if width >= 34:
+            words = str(clip.get("label") or "")
+            if kind == "EMOJI":
+                words = f"{clip.get('emoji') or ''} {words}".strip()
             if not active:
-                label = "MUTED " + label
-
-            painter.setFont(
-                QFont(
-                    "Segoe UI",
-                    8,
-                    QFont.Weight.Bold,
-                )
-            )
-            painter.setPen(
-                QColor(
-                    23,
-                    12,
-                    7,
-                    235,
-                )
-                if active
-                else QColor(
-                    150,
-                    142,
-                    132,
-                    220,
-                )
-            )
-            max_width = max(
-                18,
-                int(
-                    clip_width
-                    - 14
+                words = f"Off: {words}"
+            painter.setPen(theme.color("clip_ink" if active else "soft"))
+            painter.setFont(self._clip_font)
+            if kind == "EMOJI" and painter.fontMetrics().horizontalAdvance(words) > width - 16:
+                words = str(clip.get("emoji") or words)
+            painter.drawText(
+                x + 10,
+                y,
+                width - 16,
+                height,
+                Qt.AlignmentFlag.AlignVCenter,
+                painter.fontMetrics().elidedText(
+                    words, Qt.TextElideMode.ElideRight, width - 16
                 ),
             )
-            metrics = painter.fontMetrics()
-            while (
-                label
-                and metrics.horizontalAdvance(
-                    label
-                )
-                > max_width
-            ):
-                label = label[:-1]
-            painter.drawText(
-                int(
-                    clip_x
-                )
-                + 8,
-                int(
-                    clip_y
-                    + clip_height / 2
-                )
-                + 4,
-                label,
-            )
 
-    def paintEvent(self, event):
-
-        del event
-
-        painter = QPainter(self)
-        painter.setRenderHint(
-            QPainter.RenderHint.Antialiasing,
-            True,
-        )
-
-        left, right, width = self.usable_rect()
-        height = self.height()
-        lanes = self.lane_geometry()
-        ruler_top = lanes["ruler_top"]
-        ruler_bottom = lanes["ruler_bottom"]
-        source_top = lanes["source_top"]
-        source_height = lanes["source_height"]
-        visual_top = lanes["visual_top"]
-        visual_height = lanes["visual_height"]
-        sfx_top = lanes["sfx_top"]
-        sfx_height = lanes["sfx_height"]
-        emoji_top = lanes["emoji_top"]
-        emoji_height = lanes["emoji_height"]
-        voiceover_top = lanes["voiceover_top"]
-        voiceover_height = lanes["voiceover_height"]
-        lane_bottom = min(
-            height
-            - 10,
-            lanes["lane_bottom"],
-        )
-        label_left = 12
-        label_width = left - 24
-
-        painter.fillRect(
-            self.rect(),
-            QColor(
-                7,
-                7,
-                8,
-            ),
-        )
-        painter.setPen(
-            QColor(
-                43,
-                40,
-                39,
-            )
-        )
-        painter.setBrush(
-            QColor(
-                12,
-                12,
-                13,
-            )
-        )
-        painter.drawRect(
-            6,
-            6,
-            self.width()
-            - 12,
-            height
-            - 12,
-        )
-
-        painter.fillRect(
-            left,
-            ruler_top,
-            width,
-            ruler_bottom
-            - ruler_top,
-            QColor(
-                15,
-                15,
-                16,
-            ),
-        )
-
-        lane_specs = [
-            (
-                "SOURCE",
-                source_top,
-                source_height,
-            ),
-            (
-                "VISUALS",
-                visual_top,
-                visual_height,
-            ),
-            (
-                "SFX",
-                sfx_top,
-                sfx_height,
-            ),
-            (
-                "EMOJI",
-                emoji_top,
-                emoji_height,
-            ),
-            (
-                "VOICEOVER",
-                voiceover_top,
-                voiceover_height,
-            ),
-        ]
-
-        painter.setFont(
-            QFont(
-                "Segoe UI",
-                8,
-                QFont.Weight.Bold,
-            )
-        )
-
-        for lane_label, top, lane_height in lane_specs:
-            painter.setPen(
-                QColor(
-                    41,
-                    38,
-                    37,
-                )
-            )
-            painter.setBrush(
-                QColor(
-                    10,
-                    10,
-                    11,
-                )
-            )
-            painter.drawRect(
-                label_left,
-                top,
-                label_width,
-                lane_height,
-            )
-            painter.setBrush(
-                QColor(
-                    14,
-                    14,
-                    15,
-                )
-            )
-            painter.drawRect(
-                left,
-                top,
-                width,
-                lane_height,
-            )
-            painter.setPen(
-                QColor(
-                    188,
-                    177,
-                    158,
-                )
-            )
-            painter.drawText(
-                label_left
-                + 8,
-                top
-                + lane_height
-                // 2
-                + 4,
-                lane_label,
-            )
-
-        painter.setPen(
-            QColor(
-                54,
-                50,
-                47,
-            )
-        )
-        for y in (
-            ruler_bottom,
-            source_top
-            + source_height,
-            visual_top
-            + visual_height,
-            sfx_top
-            + sfx_height,
-            emoji_top
-            + emoji_height,
-        ):
-            painter.drawLine(
-                left,
-                y,
-                right,
-                y,
-            )
-
-        if self.source_duration() > 0:
-            self.draw_range(
-                painter,
-                0,
-                self.source_duration(),
-                source_top
-                + 9,
-                source_height
-                - 18,
-                QColor(
-                    14,
-                    35,
-                    40,
-                    170,
-                ),
-                min_width=1,
-            )
-
-        if self.selection_end > self.selection_start:
-            clip_geometry = self.source_clip_geometry()
-
-            if clip_geometry is not None:
-                clip_x, clip_y, clip_width, clip_height = (
-                    clip_geometry
-                )
-
-                painter.setPen(
-                    QColor(
-                        192,
-                        255,
-                        255,
-                        245,
-                    )
-                    if self.source_clip_selected
-                    else QColor(
-                        63,
-                        230,
-                        240,
-                        220,
-                    )
-                )
-                painter.setBrush(
-                    QColor(
-                        20,
-                        178,
-                        204,
-                        230,
-                    )
-                )
-                painter.drawRoundedRect(
-                    int(
-                        clip_x
-                    ),
-                    int(
-                        clip_y
-                    ),
-                    int(
-                        clip_width
-                    ),
-                    int(
-                        clip_height
-                    ),
-                    3,
-                    3,
-                )
-
-                painter.fillRect(
-                    int(
-                        clip_x
-                    ),
-                    int(
-                        clip_y
-                    ),
-                    7,
-                    int(
-                        clip_height
-                    ),
-                    QColor(
-                        207,
-                        255,
-                        255,
-                        245,
-                    ),
-                )
-                painter.fillRect(
-                    int(
-                        clip_x
-                        + clip_width
-                        - 7
-                    ),
-                    int(
-                        clip_y
-                    ),
-                    7,
-                    int(
-                        clip_height
-                    ),
-                    QColor(
-                        207,
-                        255,
-                        255,
-                        245,
-                    ),
-                )
-
-                painter.setFont(
-                    QFont(
-                        "Segoe UI",
-                        8,
-                        QFont.Weight.Bold,
-                    )
-                )
-                painter.setPen(
-                    QColor(
-                        5,
-                        22,
-                        26,
-                        245,
-                    )
-                )
-                label = (
-                    "SOURCE VIDEO"
-                    if clip_width > 120
-                    else "SRC"
-                )
-                painter.drawText(
-                    int(
-                        clip_x
-                    )
-                    + 14,
-                    int(
-                        clip_y
-                        + clip_height
-                        / 2
-                    )
-                    + 4,
-                    label,
-                )
+    def _paint_ruler(self, painter: QPainter, lanes: dict[str, int]):
 
         interval = self.major_tick_interval()
-        minor_interval = max(
-            100,
-            interval // 5,
-        )
-        first_minor = (
-            self.viewport_start
-            // minor_interval
-        ) * minor_interval
-
-        painter.setFont(
-            QFont(
-                "Consolas",
-                8,
-            )
-        )
-
-        tick = first_minor
+        minor = max(100, interval // 5)
+        bottom = lanes["ruler_bottom"]
+        painter.setFont(theme.font(12))
         last_label_right = -1000
-        while tick <= self.viewport_end + minor_interval:
+        tick = self.viewport_start // minor * minor
+        while tick <= self.viewport_end:
             if tick >= self.viewport_start:
-                x = int(
-                    self.value_to_x(
-                        tick
+                x = int(self.value_to_x(tick))
+                major = tick % interval == 0
+                painter.setPen(theme.color("track"))
+                painter.drawLine(x, bottom - (8 if major else 4), x, bottom)
+                if major:
+                    words = (
+                        format_precise_time(tick) if interval < 1000 else format_clock(tick)
                     )
-                )
-                is_major = (
-                    tick % interval
-                    == 0
-                )
-                painter.setPen(
-                    QColor(
-                        160,
-                        151,
-                        136,
-                        215,
+                    wide = painter.fontMetrics().horizontalAdvance(words)
+                    if x - wide // 2 > last_label_right + 12:
+                        painter.setPen(theme.color("soft"))
+                        painter.drawText(x - wide // 2, bottom - 20, words)
+                        last_label_right = x + wide // 2
+            tick += minor
+
+    def _paint_video_lane(self, painter: QPainter, lanes: dict[str, int]):
+
+        top, height = lanes["source_top"], lanes["source_height"]
+        for index in range(len(self.suggested_ranges)):
+            block = self.suggestion_geometry(index)
+            if block is not None:
+                painter.fillRect(*(int(value) for value in block), theme.color("video_edge"))
+
+        block = self.source_clip_geometry()
+        if block is not None:
+            x, y, width, tall = (int(value) for value in block)
+            painter.fillRect(x, y, width, tall, theme.color("video"))
+            # The suggestions show through while the clip is still everything.
+            for index, (start, end, _score) in enumerate(self.suggested_ranges):
+                inside = self.selection_start <= start and end <= self.selection_end
+                if inside and (start, end) != (self.selection_start, self.selection_end):
+                    painter.fillRect(
+                        *(int(value) for value in self.suggestion_geometry(index) or (0, 0, 0, 0)),
+                        theme.color("video_edge"),
                     )
-                    if is_major
-                    else QColor(
-                        79,
-                        73,
-                        68,
-                        150,
-                    )
+            grip = min(8, max(3, width // 4))
+            painter.fillRect(x, y, grip, tall, theme.color("video_edge"))
+            painter.fillRect(x + width - grip, y, grip, tall, theme.color("video_edge"))
+            if self.source_clip_selected:
+                painter.setPen(QPen(theme.color("ink"), 2))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(x + 1, y + 1, width - 2, tall - 2)
+
+        # Cut lines are holes in the clip; other notes are a thin strip under it.
+        for start, end in self.manual_cut_ranges:
+            self.draw_range(painter, start, end, top, height, theme.color("bg", 225))
+            self.draw_range(painter, start, end, top + height - 4, 4, theme.color("action"))
+        for start, end in self.edited_transcript_ranges:
+            self.draw_range(painter, start, end, top + height - 5, 5, theme.color("visual"))
+        for start, end in self.caption_impact_ranges:
+            self.draw_range(painter, start, end, top + height - 5, 5, theme.color("sound"), 4)
+        painter.setPen(theme.color("on_video", 90))
+        for position in self.scene_cut_positions:
+            if self.viewport_start <= position <= self.viewport_end:
+                x = int(self.value_to_x(position))
+                painter.drawLine(x, top + height - 12, x, top + height)
+
+    def _paint_clip_edges(self, painter: QPainter, lanes: dict[str, int]):
+        """Where the clip starts and ends, carried down through the lanes."""
+
+        left, right, _width = self.usable_rect()
+        for name, value in (("start", self.selection_start), ("end", self.selection_end)):
+            if not self.viewport_start <= value <= self.viewport_end:
+                continue
+            x = int(self.value_to_x(value))
+            painter.setPen(theme.color("main"))
+            painter.drawLine(x, lanes["source_top"], x, lanes["lane_bottom"])
+            if self.dragging_handle == name:
+                words = format_precise_time(value)
+                painter.setFont(self._clip_font)
+                wide = painter.fontMetrics().horizontalAdvance(words) + 16
+                box_x = max(left, min(x + 8, right - wide))
+                painter.fillRect(
+                    box_x, lanes["source_top"] + 14, wide, 28, theme.color("ink")
                 )
-                painter.drawLine(
-                    x,
-                    ruler_top
-                    + 2
-                    if is_major
-                    else ruler_top
-                    + 15,
-                    x,
-                    lane_bottom,
-                )
-
-                if is_major:
-                    label = (
-                        format_precise_time(
-                            tick
-                        )
-                        if self.visible_duration() <= 15000
-                        else format_time(
-                            tick
-                        )
-                    )
-                    label_width = painter.fontMetrics().horizontalAdvance(
-                        label
-                    )
-                    if x - label_width // 2 > last_label_right + 6:
-                        painter.drawText(
-                            x
-                            - label_width // 2,
-                            ruler_top
-                            + 13,
-                            label,
-                        )
-                        last_label_right = (
-                            x
-                            + label_width // 2
-                        )
-            tick += minor_interval
-
-        # SOURCE retains transcript/cut context as a small in-lane overlay;
-        # visual effects and motion share the dedicated VISUALS lane below.
-        cut_row_y, cut_row_h = self.stacked_row_geometry(
-            1, 2, source_top, source_height
-        )
-        for start_ms, end_ms in self.manual_cut_ranges:
-            self.draw_range(
-                painter,
-                start_ms,
-                end_ms,
-                cut_row_y,
-                cut_row_h,
-                QColor(194, 66, 78, 230),
-            )
-
-        for start_ms, end_ms in self.edited_transcript_ranges:
-            self.draw_range(
-                painter,
-                start_ms,
-                end_ms,
-                cut_row_y,
-                cut_row_h,
-                QColor(211, 153, 74, 230),
-            )
-
-        for start_ms, end_ms in self.caption_impact_ranges:
-            self.draw_range(
-                painter,
-                start_ms,
-                end_ms,
-                cut_row_y,
-                cut_row_h,
-                QColor(255, 214, 82, 230),
-                min_width=4,
-            )
-
-        for index, (
-            start_ms,
-            end_ms,
-            score,
-        ) in enumerate(
-            self.suggested_ranges
-        ):
-            self.draw_range(
-                painter,
-                start_ms,
-                end_ms,
-                source_top
-                + source_height
-                - 17,
-                12,
-                QColor(
-                    126,
-                    112,
-                    255,
-                    235
-                    if index == self.selected_suggestion_index
-                    else max(
-                        105,
-                        180
-                        - index
-                        * 24,
-                    ),
-                ),
-                selected=(
-                    index
-                    == self.selected_suggestion_index
-                ),
-                min_width=5,
-            )
-
-        fx_row_y, fx_row_h = self.stacked_row_geometry(
-            0, 2, visual_top, visual_height
-        )
-        for start_ms, end_ms in self.motion_ranges:
-            self.draw_range(
-                painter,
-                start_ms,
-                end_ms,
-                fx_row_y,
-                fx_row_h,
-                QColor(153, 113, 221, 205),
-            )
-
-        for start_ms, end_ms in self.fx_ranges:
-            self.draw_range(
-                painter,
-                start_ms,
-                end_ms,
-                fx_row_y,
-                fx_row_h,
-                QColor(230, 79, 210, 210),
-            )
-
-        for start_ms, end_ms in self.graphic_ranges:
-            self.draw_range(
-                painter,
-                start_ms,
-                end_ms,
-                fx_row_y,
-                fx_row_h,
-                QColor(96, 233, 154, 215),
-            )
-
-        for start_ms, end_ms in self.visual_ranges:
-            selected = self.selected_visual_range == (
-                int(
-                    start_ms
-                ),
-                int(
-                    end_ms
-                ),
-            )
-            self.draw_range(
-                painter,
-                start_ms,
-                end_ms,
-                visual_top
-                + (
-                    4
-                    if selected
-                    else 7
-                ),
-                max(
-                    6,
-                    visual_height
-                    - (
-                        8
-                        if selected
-                        else 14
-                    ),
-                ),
-                QColor(
-                    72,
-                    196,
-                    129,
-                    240,
-                ),
-                selected=selected,
-            )
-
-        for clip in self.asset_clips:
-            self.draw_asset_clip(
-                painter,
-                clip,
-            )
-
-        painter.setPen(
-            QColor(88, 190, 206, 215)
-        )
-        for position_ms in self.scene_cut_positions:
-            if (
-                self.viewport_start
-                <= position_ms
-                <= self.viewport_end
-            ):
-                x = int(
-                    self.value_to_x(
-                        position_ms
-                    )
-                )
-                painter.drawLine(
-                    x,
-                    ruler_bottom,
-                    x,
-                    lane_bottom,
-                )
-
-        if self.selection_end > self.selection_start:
-            for label, value in (
-                (
-                    "IN",
-                    self.selection_start,
-                ),
-                (
-                    "OUT",
-                    self.selection_end,
-                ),
-            ):
-                if not (
-                    self.viewport_start
-                    <= value
-                    <= self.viewport_end
-                ):
-                    continue
-
-                x = int(
-                    self.value_to_x(
-                        value
-                    )
-                )
-                painter.setPen(
-                    QColor(
-                        226,
-                        211,
-                        191,
-                    )
-                )
-                painter.setBrush(
-                    QColor(
-                        28,
-                        213,
-                        231,
-                        255,
-                    )
-                )
-                painter.drawPolygon(
-                    QPolygon(
-                        [
-                            QPoint(
-                                x,
-                                ruler_bottom
-                                - 12,
-                            ),
-                            QPoint(
-                                x
-                                - 7,
-                                ruler_bottom,
-                            ),
-                            QPoint(
-                                x
-                                + 7,
-                                ruler_bottom,
-                            ),
-                        ]
-                    )
-                )
-                painter.drawLine(
-                    x,
-                    ruler_bottom,
-                    x,
-                    lane_bottom,
-                )
-                painter.setFont(
-                    QFont(
-                        "Consolas",
-                        8,
-                        QFont.Weight.Bold,
-                    )
-                )
+                painter.setPen(theme.color("bg"))
                 painter.drawText(
-                    x
-                    + 6,
-                    ruler_bottom
-                    - 14,
-                    label,
+                    box_x, lanes["source_top"] + 14, wide, 28,
+                    Qt.AlignmentFlag.AlignCenter, words,
                 )
 
-                if self.dragging_handle in {
-                    "start",
-                    "end",
-                }:
-                    active_label = (
-                        "IN"
-                        if self.dragging_handle == "start"
-                        else "OUT"
-                    )
-                    if active_label == label:
-                        time_label = (
-                            f"{label} {format_precise_time(value)}"
-                        )
-                        label_width = painter.fontMetrics().horizontalAdvance(
-                            time_label
-                        )
-                        text_x = max(
-                            left
-                            + 5,
-                            min(
-                                x
-                                + 15,
-                                right
-                                - label_width
-                                - 7,
-                            ),
-                        )
-                        painter.fillRect(
-                            text_x
-                            - 5,
-                            lane_bottom
-                            - 22,
-                            label_width
-                            + 10,
-                            17,
-                            QColor(
-                                7,
-                                31,
-                                36,
-                                235,
-                            ),
-                        )
-                        painter.drawText(
-                            text_x,
-                            lane_bottom
-                            - 9,
-                            time_label,
-                        )
+    def paintEvent(self, event):
+        del event
+        painter = QPainter(self)
+        left, _right, width = self.usable_rect()
+        lanes = self.lane_geometry()
+        self._clip_font = theme.font(13, QFont.Weight.DemiBold)
+
+        painter.setFont(theme.font(14, QFont.Weight.DemiBold))
+        for name, words, _height in self.LANES:
+            top, height = lanes[f"{name}_top"], lanes[f"{name}_height"]
+            if height:
+                painter.fillRect(left, top, width, height, theme.color("well"))
+                painter.setPen(theme.color("soft"))
+                painter.drawText(
+                    24, top, left - 32, height, Qt.AlignmentFlag.AlignVCenter, words
+                )
+
+        if self.source_duration() <= 0:
+            return
+
+        self._paint_ruler(painter, lanes)
+        self._paint_video_lane(painter, lanes)
+
+        for ranges in (self.motion_ranges, self.fx_ranges, self.graphic_ranges):
+            for start, end in ranges:
+                self.draw_range(
+                    painter, start, end, lanes["visual_top"] + 3,
+                    lanes["visual_height"] - 6, theme.color("visual", 150),
+                )
+        for clip in self.asset_clips:
+            self.draw_asset_clip(painter, clip)
+        if self.selection_end > self.selection_start:
+            self._paint_clip_edges(painter, lanes)
 
         playhead = self.value()
-        if (
-            self.viewport_start
-            <= playhead
-            <= self.viewport_end
-        ):
-            x = int(
-                self.value_to_x(
-                    playhead
-                )
-            )
-            painter.setPen(
-                QColor(
-                    201,
-                    56,
-                    79,
-                    255,
-                )
-            )
-            painter.drawLine(
-                x,
-                ruler_top
-                - 2,
-                x,
-                lane_bottom,
-            )
-            painter.setBrush(
-                QColor(
-                    201,
-                    56,
-                    79,
-                    255,
-                )
-            )
+        if self.viewport_start <= playhead <= self.viewport_end:
+            x = int(self.value_to_x(playhead))
+            action = theme.color("action")
+            top = lanes["ruler_bottom"] - 15
+            painter.fillRect(x - 1, top + 8, 3, lanes["lane_bottom"] - top - 8, action)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(action)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.drawPolygon(
                 QPolygon(
                     [
-                        QPoint(
-                            x,
-                            ruler_top
-                            - 3,
-                        ),
-                        QPoint(
-                            x
-                            - 8,
-                            ruler_top
-                            + 9,
-                        ),
-                        QPoint(
-                            x
-                            + 8,
-                            ruler_top
-                            + 9,
-                        ),
+                        QPoint(x - 7, top),
+                        QPoint(x + 8, top),
+                        QPoint(x + 8, top + 9),
+                        QPoint(x, top + 17),
+                        QPoint(x - 7, top + 9),
                     ]
                 )
             )
-            painter.setFont(
-                QFont(
-                    "Consolas",
-                    8,
-                    QFont.Weight.Bold,
-                )
-            )
-            painter.drawText(
-                min(
-                    right
-                    - 76,
-                    x
-                    + 7,
-                ),
-                ruler_top
-                + 26,
-                format_precise_time(
-                    playhead
-                ),
-            )
-
-        painter.end()
-
-

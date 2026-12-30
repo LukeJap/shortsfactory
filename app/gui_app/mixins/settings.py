@@ -123,12 +123,6 @@ class SettingsMixin:
             self.emoji_enabled,
         )
 
-        if hasattr(self, "emoji_button"):
-            self.emoji_button.setText(
-                "EMOJI: ON"
-                if self.emoji_enabled
-                else "EMOJI: OFF"
-            )
 
         if hasattr(self, "timeline"):
             self.timeline.emoji_feature_enabled = self.emoji_enabled
@@ -139,7 +133,6 @@ class SettingsMixin:
         ):
             self.update_emoji_preview_overlay(self.player.position())
 
-        self.refresh_render_features_summary()
         self.save_render_settings()
 
 
@@ -152,26 +145,6 @@ class SettingsMixin:
                 True,
             )
         )
-
-
-    def render_features_summary_text(self) -> str:
-
-        def on_off(value: bool) -> str:
-            return "ON" if value else "OFF"
-
-        return (
-            f"Cuts: {on_off(self.current_auto_cuts_enabled())} · "
-            f"Filters: {on_off(self.current_filters_enabled())} · "
-            f"Emoji: {on_off(self.current_emoji_enabled())}"
-        )
-
-
-    def refresh_render_features_summary(self):
-
-        if hasattr(self, "render_features_summary_label"):
-            self.render_features_summary_label.setText(
-                self.render_features_summary_text()
-            )
 
 
     def min_emoji_events_changed(
@@ -243,7 +216,6 @@ class SettingsMixin:
             )
 
         self.refresh_program_monitor_filter_preview()
-        self.refresh_render_features_summary()
         self.save_render_settings()
 
 

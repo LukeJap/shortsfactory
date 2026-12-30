@@ -20,8 +20,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QProcess, QUrl
 from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QMessageBox
 
 from ..constants import ROOT
+from ..helpers import format_clock, show_message
 from pipeline_paths import WORK_DIR
 
 try:
@@ -155,25 +157,6 @@ class RenderPipelineMixin:
             pass
 
 
-    def format_progress_duration(
-        self,
-        seconds: float,
-    ) -> str:
-
-        seconds = max(
-            0,
-            int(
-                round(
-                    seconds
-                )
-            ),
-        )
-        minutes = seconds // 60
-        remaining = seconds % 60
-
-        return f"{minutes:02d}:{remaining:02d}"
-
-
     def estimate_render_seconds(
         self,
         clip_duration_seconds: float,
@@ -244,35 +227,40 @@ class RenderPipelineMixin:
             self.analysis_process,
             75,
             (
-                "TRANSCRIBING SOURCE"
+                "Listening to the episode"
                 if self.analysis_stage == "transcribe"
-                else "FINDING BEST CLIPS"
+                else "Finding the best clips"
             ),
         )
         add_if_running(
             self.sfx_process,
             70,
-            "GENERATING SFX",
+            "Choosing sound effects",
+        )
+        add_if_running(
+            self.emoji_generate_process,
+            69,
+            "Choosing emoji",
         )
         add_if_running(
             self.transcript_preload_process,
             65,
-            "TRANSCRIBING SOURCE",
+            "Listening to the episode",
         )
         add_if_running(
             self.reframe_process,
             95,
-            "FRAMING",
+            "Framing the picture",
         )
         add_if_running(
             self.render_process,
             100,
-            "RENDERING",
+            "Making the video",
         )
         add_if_running(
             self.music_process,
             96,
-            "MUSIC MIX",
+            "Adding the music",
         )
 
         return activities
@@ -310,13 +298,8 @@ class RenderPipelineMixin:
             self.render_progress_stage_label.setText(
                 label
             )
-            self.render_progress_time_label.setText(
-                (
-                    "Working..."
-                    if len(activities) == 1
-                    else f"Working...  •  {len(activities)} tasks active"
-                )
-            )
+            self.render_progress_time_label.setText("")
+            self.show_progress_strip(words=True, bar=True)
             self.render_progress_stage = "background"
             return
 
@@ -336,12 +319,9 @@ class RenderPipelineMixin:
         self.render_progress_bar.setValue(
             0
         )
-        self.render_progress_stage_label.setText(
-            "READY"
-        )
-        self.render_progress_time_label.setText(
-            "Idle"
-        )
+        self.render_progress_stage_label.setText("")
+        self.render_progress_time_label.setText("")
+        self.show_progress_strip(words=False, bar=False)
         self.render_progress_stage = "idle"
 
 
@@ -373,13 +353,9 @@ class RenderPipelineMixin:
             0
         )
         self.render_progress_time_label.setText(
-            (
-                "Estimated "
-                + self.format_progress_duration(
-                    self.render_progress_estimate_seconds
-                )
-            )
+            f"About {format_clock(self.render_progress_estimate_seconds * 1000)} left"
         )
+        self.show_progress_strip(words=True, bar=True)
         self.set_render_progress_stage(
             "framing"
             if has_reframe
@@ -404,13 +380,13 @@ class RenderPipelineMixin:
 
         stage_map = {
             "framing": (
-                "FRAMING",
+                "Framing the picture",
                 0,
                 15,
                 0.18,
             ),
             "rendering": (
-                "RENDERING",
+                "Making the video",
                 15,
                 92
                 if self.music_path
@@ -418,25 +394,25 @@ class RenderPipelineMixin:
                 0.72,
             ),
             "music": (
-                "MUSIC MIX",
+                "Adding the music",
                 92,
                 99,
                 0.16,
             ),
             "complete": (
-                "COMPLETE",
+                "Your video is ready",
                 100,
                 100,
                 0.01,
             ),
             "failed": (
-                "FAILED",
+                "Exporting didn't work",
                 self.render_progress_last_value,
                 self.render_progress_last_value,
                 0.01,
             ),
             "idle": (
-                "WAITING",
+                "",
                 0,
                 100,
                 1.0,
@@ -534,11 +510,7 @@ class RenderPipelineMixin:
             value
         )
         self.render_progress_time_label.setText(
-            (
-                f"Elapsed {self.format_progress_duration(elapsed)}"
-                "  /  "
-                f"ETA {self.format_progress_duration(remaining)}"
-            )
+            f"About {format_clock(remaining * 1000)} left" if remaining >= 1 else "Nearly done"
         )
 
 
@@ -573,30 +545,16 @@ class RenderPipelineMixin:
             self.render_progress_bar.setValue(
                 100
             )
-            self.render_progress_stage_label.setText(
-                "COMPLETE"
-            )
+            self.render_progress_stage_label.setText("Your video is ready")
             self.render_progress_time_label.setText(
-                (
-                    "Finished in "
-                    + self.format_progress_duration(
-                        elapsed
-                    )
-                )
+                f"It took {format_clock(elapsed * 1000)}"
             )
+            self.show_progress_strip(words=True, bar=False)
         else:
             self.render_progress_stage = "failed"
-            self.render_progress_stage_label.setText(
-                "FAILED"
-            )
-            self.render_progress_time_label.setText(
-                (
-                    "Stopped after "
-                    + self.format_progress_duration(
-                        elapsed
-                    )
-                )
-            )
+            self.render_progress_stage_label.setText("Exporting didn't work")
+            self.render_progress_time_label.setText("Open Details to see why")
+            self.show_progress_strip(words=True, bar=False)
 
 
     def finish_short_success(self):
@@ -625,9 +583,7 @@ class RenderPipelineMixin:
             True
         )
 
-        self.generate_button.setText(
-            "Generate Again"
-        )
+        self.generate_button.setText("Export")
 
         self.find_clips_button.setEnabled(
             self.video_path is not None
@@ -729,6 +685,15 @@ class RenderPipelineMixin:
             self.start_recap_editor_export()
             return
 
+        if getattr(self, "recap_mode", "standard") == "recap":
+            show_message(
+                self,
+                QMessageBox.Icon.Information,
+                "Export",
+                "Open the recap for editing first (step 3), then export it.",
+            )
+            return
+
         if self.end_ms <= self.start_ms:
             self.render_log.append(
                 "ERROR: Please select a valid start and end point."
@@ -815,9 +780,7 @@ class RenderPipelineMixin:
             False
         )
 
-        self.generate_button.setText(
-            "Rendering..."
-        )
+        self.generate_button.setText("Exporting…")
 
         self.find_clips_button.setEnabled(
             False
@@ -883,9 +846,7 @@ class RenderPipelineMixin:
             f"{end_seconds:.3f}",
         ]
 
-        self.generate_button.setText(
-            "Rendering..."
-        )
+        self.generate_button.setText("Exporting…")
 
         self.set_render_progress_stage(
             "rendering"
@@ -1046,9 +1007,7 @@ class RenderPipelineMixin:
             True
         )
 
-        self.generate_button.setText(
-            "Generate Final Video"
-        )
+        self.generate_button.setText("Export")
 
         self.find_clips_button.setEnabled(
             self.video_path is not None

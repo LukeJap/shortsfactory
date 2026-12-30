@@ -84,8 +84,7 @@ class PersistentTitleMixin:
         label.setMouseTracking(True)
         label.setCursor(Qt.CursorShape.OpenHandCursor)
         label.setToolTip(
-            "Click to select. Drag to reposition. Drag a corner to scale. "
-            "Double-click to edit the title."
+            "Drag to move it, drag a corner to resize it, double-click to change the words."
         )
         label.hide()
         self.persistent_title_preview_label = label

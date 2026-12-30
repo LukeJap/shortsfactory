@@ -17,7 +17,6 @@ from PySide6.QtGui import (
     QDropEvent,
     QFont,
     QImage,
-    QMouseEvent,
     QPainter,
     QPainterPath,
     QPen,
@@ -34,8 +33,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import theme
 from .constants import ROOT, SUPPORTED_EXTENSIONS
-from .helpers import format_time
+from .timeline_widget import SuggestionSlider
+
 
 
 class AspectRatioContainer(QWidget):
@@ -200,6 +201,11 @@ class ProgramMonitorComposition(QWidget):
         active_picture = self._active_picture_pixmap()
         self._update_background_pixmap(active_picture)
         self._update_foreground_pixmap(active_picture)
+
+    def clear_frame(self):
+        self._background_frame = QPixmap()
+        self.background_preview.setPixmap(QPixmap())
+        self.foreground_preview.setPixmap(QPixmap())
 
     def set_filter_preview(
         self,
@@ -766,12 +772,7 @@ class TimelineNavigator(QWidget):
             0,
         )
 
-        self.setMinimumHeight(
-            48
-        )
-        self.setMaximumHeight(
-            58
-        )
+        self.setFixedHeight(26)
         self.setMouseTracking(
             True
         )
@@ -816,20 +817,9 @@ class TimelineNavigator(QWidget):
         self,
     ) -> tuple[int, int, int, int]:
 
-        left = 58
-        right = max(
-            left + 1,
-            self.width()
-            - 58,
-        )
-        top = 20
-        height = 14
-        return (
-            left,
-            right,
-            top,
-            height,
-        )
+        left = SuggestionSlider.LEFT_MARGIN
+        right = max(left + 1, self.width() - SuggestionSlider.RIGHT_MARGIN)
+        return left, right, 9, 8
 
     def clamped_viewport(
         self,
@@ -1143,170 +1133,16 @@ class TimelineNavigator(QWidget):
         )
         event.accept()
 
-    def paintEvent(
-        self,
-        event,
-    ):
-
+    def paintEvent(self, event):
         del event
-
+        if self.duration_ms <= 0:
+            return
         painter = QPainter(self)
-        painter.setRenderHint(
-            QPainter.RenderHint.Antialiasing,
-            True,
-        )
-
-        painter.fillRect(
-            self.rect(),
-            QColor(
-                7,
-                7,
-                8,
-            ),
-        )
-
-        left, right, top, rail_height = self.usable_rect()
-        rail_width = right - left
-
-        painter.setFont(
-            QFont(
-                "Consolas",
-                8,
-            )
-        )
-        painter.setPen(
-            QColor(
-                126,
-                118,
-                105,
-            )
-        )
-        painter.drawText(
-            8,
-            top
-            + rail_height,
-            "FULL",
-        )
-        painter.drawText(
-            right
-            + 8,
-            top
-            + rail_height,
-            format_time(
-                self.duration_ms
-            ),
-        )
-
-        painter.setPen(
-            QColor(
-                40,
-                37,
-                36,
-            )
-        )
-        painter.setBrush(
-            QColor(
-                13,
-                13,
-                14,
-            )
-        )
-        painter.drawRect(
-            left,
-            top,
-            rail_width,
-            rail_height,
-        )
-
+        left, right, top, height = self.usable_rect()
+        painter.fillRect(left, top, right - left, height, theme.color("well"))
         x1, x2 = self.thumb_bounds()
-        painter.setPen(
-            QColor(
-                214,
-                203,
-                185,
-                230,
-            )
-        )
-        painter.setBrush(
-            QColor(
-                117,
-                59,
-                45,
-                210,
-            )
-        )
-        painter.drawRoundedRect(
-            int(
-                x1
-            ),
-            top
-            - 4,
-            max(
-                12,
-                int(
-                    x2
-                    - x1
-                ),
-            ),
-            rail_height
-            + 8,
-            2,
-            2,
-        )
-
-        painter.setPen(
-            QColor(
-                201,
-                56,
-                79,
-            )
-        )
-        painter.drawLine(
-            int(
-                x1
-            ),
-            top
-            - 8,
-            int(
-                x1
-            ),
-            top
-            + rail_height
-            + 10,
-        )
-        painter.drawLine(
-            int(
-                x2
-            ),
-            top
-            - 8,
-            int(
-                x2
-            ),
-            top
-            + rail_height
-            + 10,
-        )
-
-        painter.setPen(
-            QColor(
-                151,
-                143,
-                129,
-            )
-        )
-        painter.drawText(
-            left,
-            self.height()
-            - 7,
-            (
-                "VIEWPORT "
-                f"{format_time(self.viewport_start)} - "
-                f"{format_time(self.viewport_end)}"
-            ),
-        )
-
-        painter.end()
+        shade = "main" if self.drag_mode or self.underMouse() else "track"
+        painter.fillRect(int(x1), top, max(12, int(x2 - x1)), height, theme.color(shade))
 
 
 class DropZone(QFrame):
@@ -1317,59 +1153,25 @@ class DropZone(QFrame):
         self.load_callback = load_callback
 
         self.setAcceptDrops(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-
         self.setObjectName("DropZone")
 
+        self.title_label = QLabel("Make a Short")
+        self.title_label.setObjectName("Hero")
+        self.subtitle_label = QLabel("Open an episode, or drop one anywhere on this window.")
+        self.subtitle_label.setObjectName("Lead")
+        self.browse_button = QPushButton("Open a video")
+        self.browse_button.setObjectName("Action")
+        self.browse_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.browse_button.clicked.connect(self.browse_file)
+
         layout = QVBoxLayout(self)
-
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        self.icon_label = QLabel("＋")
-        self.icon_label.setObjectName("DropIcon")
-        self.icon_label.setAlignment(
-            Qt.AlignmentFlag.AlignCenter
-        )
-
-        self.title_label = QLabel(
-            "Drag & Drop Video"
-        )
-
-        self.title_label.setObjectName(
-            "DropTitle"
-        )
-
-        self.title_label.setAlignment(
-            Qt.AlignmentFlag.AlignCenter
-        )
-
-        self.subtitle_label = QLabel(
-            "MP4, MOV, MKV, WEBM"
-        )
-
-        self.subtitle_label.setObjectName(
-            "DropSubtitle"
-        )
-
-        self.subtitle_label.setAlignment(
-            Qt.AlignmentFlag.AlignCenter
-        )
-
-        self.browse_button = QPushButton(
-            "Browse Files"
-        )
-
-        self.browse_button.clicked.connect(
-            self.browse_file
-        )
-
-        layout.addStretch()
-        layout.addWidget(self.icon_label)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         layout.addWidget(self.title_label)
+        layout.addSpacing(8)
         layout.addWidget(self.subtitle_label)
-        layout.addSpacing(12)
-        layout.addWidget(self.browse_button)
-        layout.addStretch()
+        layout.addSpacing(28)
+        layout.addWidget(self.browse_button, 0, Qt.AlignmentFlag.AlignLeft)
 
     def browse_file(self):
 
@@ -1387,17 +1189,6 @@ class DropZone(QFrame):
             self.load_callback(
                 Path(filename)
             )
-
-    def mousePressEvent(
-        self,
-        event: QMouseEvent,
-    ):
-        # The Browse Files button already opens the dialog on its own
-        # click; this only fires for clicks elsewhere in the zone (the
-        # "+" icon, title, subtitle) which users naturally click too.
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.browse_file()
-        super().mousePressEvent(event)
 
     def dragEnterEvent(
         self,

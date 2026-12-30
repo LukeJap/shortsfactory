@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import sys
-import textwrap
 
 from PySide6.QtCore import QProcess
 
@@ -20,7 +19,7 @@ from ..constants import (
     SHORT_SOURCE_CLIP_COUNT,
 )
 from ..helpers import (
-    format_time,
+    format_clock,
     is_generic_editor_text,
     timestamp_to_seconds,
     transcript_excerpt,
@@ -30,23 +29,6 @@ from pipeline_paths import WORK_DIR
 
 
 class AIClipHunterMixin:
-
-    @staticmethod
-    def _card_text_lines(text: str, width: int = 28) -> str:
-        """Bound candidate-card text so it fits the narrow workflow sidebar."""
-
-        normalized = " ".join(str(text or "").split())
-        if not normalized:
-            return ""
-
-        return "\n".join(
-            textwrap.wrap(
-                normalized,
-                width=width,
-                break_long_words=True,
-                break_on_hyphens=False,
-            )
-        )
 
     def reset_clip_cards(self):
 
@@ -60,9 +42,7 @@ class AIClipHunterMixin:
             self.clip_cards
         ):
 
-            card.setText(
-                f"AI PICK #{index + 1}\nRun Find Best Clips to populate"
-            )
+            card.set_clip("", "", "")
 
             card.setEnabled(
                 False
@@ -84,6 +64,8 @@ class AIClipHunterMixin:
             card.style().polish(
                 card
             )
+
+
 
 
     def refresh_clip_card_selection(
@@ -137,13 +119,6 @@ class AIClipHunterMixin:
 
             candidate = (
                 self.ai_candidates[index]
-            )
-
-            rank = int(
-                candidate.get(
-                    "rank",
-                    index + 1,
-                )
             )
 
             start_ms = int(
@@ -226,45 +201,21 @@ class AIClipHunterMixin:
 
                 title = title[:51].rstrip() + "..."
 
-            def _plain(text: str) -> str:
-                return text.strip(" .!?\"'").lower()
-
-            card_hook = "" if _plain(hook) == _plain(title) else hook
-            if len(card_hook) > 92:
-                card_hook = card_hook[:89].rstrip() + "..."
-
             duration = max(
                 0,
                 end_ms
                 - start_ms,
             ) / 1000
 
-            headline = self._card_text_lines(title)
-            if card_hook:
-                headline += f"\n{self._card_text_lines(card_hook)}"
-
-            card.setText(
-                f"AI PICK #{rank}   •   {score}/100\n"
-                f"{format_time(start_ms)} → {format_time(end_ms)}  ·  {duration:.1f}s\n"
-                f"{headline}"
+            card.set_clip(
+                title,
+                f"{format_clock(start_ms)} to {format_clock(end_ms)}, {duration:.0f} seconds",
+                str(score),
             )
 
             card.setToolTip(
-                (
-                    f"AI Pick #{rank}\n"
-                    f"Score: {score}/100\n"
-                    f"Range: "
-                    f"{start_ms / 1000:.2f}s → "
-                    f"{end_ms / 1000:.2f}s\n\n"
-                    f"Title: {title}\n"
-                    f"Hook: {hook or '—'}\n\n"
-                    f"Transcript: {description or '—'}"
-                    + (
-                        f"\n\nWhy selected: {tooltip_reason}"
-                        if tooltip_reason
-                        else ""
-                    )
-                )
+                f"{hook or title}\n\n{description}".strip()
+                + (f"\n\nWhy it was picked: {tooltip_reason}" if tooltip_reason else "")
             )
 
             card.setEnabled(
@@ -280,6 +231,9 @@ class AIClipHunterMixin:
             if self.ai_candidates
             else None
         )
+
+        self.refresh_find_clips_button()
+        self.request_clip_pictures()
 
 
     def select_ai_card(
@@ -376,12 +330,7 @@ class AIClipHunterMixin:
             start_ms
         )
 
-        self.suggestions_label.setText(
-            f"Selected AI clip #{rank}: "
-            f"{format_time(start_ms)}–{format_time(end_ms)} "
-            f"({score}/100). "
-            "Click another purple range to switch."
-        )
+        self.suggestions_label.setText("")
 
         self.render_log.append(
             f"Selected AI clip #{rank}: "
@@ -494,9 +443,7 @@ class AIClipHunterMixin:
             False
         )
 
-        self.find_clips_button.setText(
-            "Analyzing..."
-        )
+        self.find_clips_button.setText("Finding clips…")
 
         self.generate_button.setEnabled(
             False
@@ -504,9 +451,7 @@ class AIClipHunterMixin:
 
         self.timeline.clear_suggestions()
 
-        self.suggestions_label.setText(
-            "Analyzing the source video..."
-        )
+        self.suggestions_label.setText("")
 
         self.pending_find_best_after_preload = False
 
@@ -530,9 +475,7 @@ class AIClipHunterMixin:
             self.render_log.append(
                 "Stage 1/2: Waiting for background transcript preload..."
             )
-            self.transcript_status_label.setText(
-                "TRANSCRIBING..."
-            )
+            self.transcript_status_label.setText("Writing down what is said…")
             return
 
         subtitles_script = (
@@ -670,7 +613,6 @@ class AIClipHunterMixin:
         )
 
         suggestions = []
-        label_parts = []
 
         self.ai_candidates = []
 
@@ -765,12 +707,6 @@ class AIClipHunterMixin:
                 }
             )
 
-            label_parts.append(
-                f"#{rank} "
-                f"{format_time(start_ms)}–{format_time(end_ms)} "
-                f"({score}/100)"
-            )
-
         if not suggestions:
 
             self.timeline.clear_suggestions()
@@ -780,7 +716,7 @@ class AIClipHunterMixin:
             self.reset_clip_cards()
 
             self.suggestions_label.setText(
-                "AI analysis completed, but no usable clip ranges were returned."
+                "No good clips were found in this episode. Set your own start and end on the timeline."
             )
 
             return
@@ -796,8 +732,7 @@ class AIClipHunterMixin:
         self.populate_clip_cards()
 
         self.suggestions_label.setText(
-            "AI suggestions — click a purple range or a card: "
-            + "   •   ".join(label_parts)
+            f"{len(self.ai_candidates)} clips found. The best one is at the top."
         )
 
         # Automatically select the highest-ranked suggestion while still
@@ -839,7 +774,7 @@ class AIClipHunterMixin:
 
         stage, self.analysis_stage = self.analysis_stage, None
         self.find_clips_button.setEnabled(self.video_path is not None)
-        self.find_clips_button.setText("✦ Find Best Clips")
+        self.refresh_find_clips_button()
         self.generate_button.setEnabled(self.video_path is not None)
         name = self.analysis_source.name
         if stage != "analyze":
@@ -870,16 +805,14 @@ class AIClipHunterMixin:
                 self.video_path is not None
             )
 
-            self.find_clips_button.setText(
-                "✦ Find Best Clips"
-            )
+            self.refresh_find_clips_button()
 
             self.generate_button.setEnabled(
                 self.video_path is not None
             )
 
             self.suggestions_label.setText(
-                "AI clip discovery failed. See the render log below."
+                "Finding clips didn't work. Open Details to see why."
             )
 
             self.render_log.append(
@@ -924,9 +857,7 @@ class AIClipHunterMixin:
                 self.video_path is not None
             )
 
-            self.find_clips_button.setText(
-                "✦ Refresh Clips"
-            )
+            self.refresh_find_clips_button()
 
             self.generate_button.setEnabled(
                 self.video_path is not None

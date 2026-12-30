@@ -13,11 +13,11 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Qt, QTimer, QUrl
-from PySide6.QtMultimedia import QMediaPlayer
+from PySide6.QtCore import QCoreApplication, QTimer, QUrl
+from PySide6.QtMultimedia import QMediaPlayer, QVideoFrame
 
 from .. import audio_debug
-from ..helpers import format_precise_time, format_time
+from ..helpers import format_clock
 from ..settings_keys import PREVIEW_VOLUME
 from standard_audio_pitch import build_standard_audio_preview_filter
 
@@ -177,17 +177,7 @@ class PlaybackMixin:
             )
         self.configure_program_monitor_framing(path)
 
-        # Word-wrap alone doesn't help a long underscore-separated filename
-        # (Qt only wraps at whitespace) -- elide it instead, keeping the
-        # full name available on hover.
-        available_width = max(self.file_label.width(), 200)
-        elided_name = self.file_label.fontMetrics().elidedText(
-            path.name,
-            Qt.TextElideMode.ElideMiddle,
-            available_width,
-        )
-        self.file_label.setText(elided_name)
-        self.file_label.setToolTip(path.name)
+        self.name_current_video()
 
         # Reset the Windows media backend completely when loading a source.
         # Leaving an old/native media surface attached can produce a black
@@ -196,6 +186,12 @@ class PlaybackMixin:
         self.player.setSource(
             QUrl()
         )
+        # The last episode's picture must not stand in for this one.
+        sink = self.video_widget.videoSink()
+        if sink is not None:
+            sink.setVideoFrame(QVideoFrame())
+        if composition is not None:
+            composition.clear_frame()
         self.player.setVideoOutput(
             self.video_widget
         )
@@ -212,9 +208,7 @@ class PlaybackMixin:
         self.play_button.setEnabled(
             False
         )
-        self.play_button.setText(
-            "LOADING"
-        )
+        self.play_button.setText("Loading")
 
         # Prime a real frame once Qt has had a chance to load the local file,
         # then recover Play even if the backend lingers in a buffering status.
@@ -240,9 +234,7 @@ class PlaybackMixin:
             0,
         )
 
-        self.selection_label.setText(
-            "Selection: 00:00 → 00:00"
-        )
+        self.selection_label.setText("")
 
         self.generate_button.setEnabled(
             True
@@ -252,9 +244,7 @@ class PlaybackMixin:
             True
         )
 
-        self.find_clips_button.setText(
-            "✦ Find Best Clips"
-        )
+        self.refresh_find_clips_button()
 
         self.timeline.clear_suggestions()
         self.timeline.clear_editor_overlays()
@@ -277,6 +267,7 @@ class PlaybackMixin:
         self.clear_edit_history()
 
         self.reset_clip_cards()
+        self.show_editor_screen()
 
         if hasattr(
             self,
@@ -285,12 +276,10 @@ class PlaybackMixin:
             self.transcript_list.clear()
 
             self.transcript_status_label.setText(
-                "Run Find Best Clips to load the source transcript."
+                "What is said appears here once the episode has been listened to."
             )
 
-        self.suggestions_label.setText(
-            "AI clips appear as purple ranges on V1. Drag IN / OUT handles to fine-tune the selected clip."
-        )
+        self.suggestions_label.setText("")
         self.update_sfx_button_state()
         self.update_emoji_generate_button_state()
         self.set_selection_loop_enabled(
@@ -301,7 +290,7 @@ class PlaybackMixin:
                 getattr(self, "recap_editor_caption_segments", [])
             )
             if hasattr(self, "transcript_status_label"):
-                self.transcript_status_label.setText("RECAP CAPTION PLAN READY")
+                self.transcript_status_label.setText("The captions are ready.")
         else:
             self.start_transcript_preload()
 
@@ -346,10 +335,17 @@ class PlaybackMixin:
                 True
             )
             self.player.play()
-            QTimer.singleShot(
-                55,
-                self.finish_paused_seek,
-            )
+            QTimer.singleShot(55, self._pause_on_first_frame)
+
+    def _pause_on_first_frame(self, checks_left: int = 20):
+        """Pausing before the first picture arrives would leave none on screen."""
+        if not self.paused_seek_refresh_pending:
+            return
+        sink = self.video_widget.videoSink()
+        if checks_left and sink is not None and not sink.videoFrame().isValid():
+            QTimer.singleShot(50, lambda: self._pause_on_first_frame(checks_left - 1))
+            return
+        self.finish_paused_seek()
 
     def ensure_preview_playable(self):
 
@@ -526,11 +522,7 @@ class PlaybackMixin:
             self.timeline.setValue(
                 self.start_ms
             )
-            self.current_time_label.setText(
-                format_precise_time(
-                    self.start_ms
-                )
-            )
+            self.current_time_label.setText(format_clock(self.start_ms))
             self.update_emoji_preview_overlay(
                 self.start_ms
             )
@@ -553,19 +545,7 @@ class PlaybackMixin:
                     position
                 )
 
-        self.current_time_label.setText(
-            format_precise_time(position)
-        )
-        if hasattr(
-            self,
-            "timeline_time_label",
-        ):
-            self.timeline_time_label.setText(
-                (
-                    f"{format_precise_time(position)} / "
-                    f"{format_precise_time(self.player.duration())}"
-                )
-            )
+        self.current_time_label.setText(format_clock(position))
 
         self.trigger_sfx_previews(
             position
@@ -604,19 +584,7 @@ class PlaybackMixin:
         )
         self.timeline.fit_source()
 
-        self.duration_label.setText(
-            format_precise_time(duration)
-        )
-        if hasattr(
-            self,
-            "timeline_time_label",
-        ):
-            self.timeline_time_label.setText(
-                (
-                    f"{format_precise_time(self.player.position())} / "
-                    f"{format_precise_time(duration)}"
-                )
-            )
+        self.duration_label.setText(format_clock(duration))
 
         if self.end_ms == 0:
 
@@ -643,19 +611,7 @@ class PlaybackMixin:
             )
         )
 
-        self.current_time_label.setText(
-            format_precise_time(position)
-        )
-        if hasattr(
-            self,
-            "timeline_time_label",
-        ):
-            self.timeline_time_label.setText(
-                (
-                    f"{format_precise_time(position)} / "
-                    f"{format_precise_time(self.player.duration())}"
-                )
-            )
+        self.current_time_label.setText(format_clock(position))
 
         self.update_emoji_preview_overlay(
             position
@@ -901,13 +857,9 @@ class PlaybackMixin:
             == QMediaPlayer.PlaybackState.PlayingState
             and not self.paused_seek_refresh_pending
         ):
-            self.play_button.setText(
-                "PAUSE"
-            )
+            self.play_button.setText("Pause")
         else:
-            self.play_button.setText(
-                "PLAY"
-            )
+            self.play_button.setText("Play")
 
     def report_playback_message(
         self,
@@ -932,9 +884,7 @@ class PlaybackMixin:
             self,
             "suggestions_label",
         ):
-            self.suggestions_label.setText(
-                text
-            )
+            self.suggestions_label.setText(message[:1].upper() + message[1:])
 
     def media_status_changed(
         self,
@@ -952,9 +902,7 @@ class PlaybackMixin:
                 self.play_button.setEnabled(
                     False
                 )
-                self.play_button.setText(
-                    "LOADING"
-                )
+                self.play_button.setText("Loading")
 
             return
 
@@ -988,9 +936,7 @@ class PlaybackMixin:
                 self.play_button.setEnabled(
                     False
                 )
-                self.play_button.setText(
-                    "PLAY"
-                )
+                self.play_button.setText("Play")
 
             details = (
                 self.player.errorString()
@@ -1088,11 +1034,7 @@ class PlaybackMixin:
 
         if target_position is not None:
 
-            self.current_time_label.setText(
-                format_precise_time(
-                    target_position
-                )
-            )
+            self.current_time_label.setText(format_clock(target_position))
 
             # Same seek-cancellation/repaint issue and fix as seek_video():
             # trimming the source clip's IN/OUT handles (or dragging the
@@ -1237,18 +1179,14 @@ class PlaybackMixin:
         )
 
         loop_text = (
-            "   •   LOOP"
+            ", repeating"
             if self.selection_loop_enabled
             else ""
         )
 
         self.selection_label.setText(
-            "Selection: "
-            f"{format_time(self.start_ms)}"
-            " → "
-            f"{format_time(self.end_ms)}"
-            f"   •   {duration_ms / 1000:.1f}s"
-            f"{loop_text}"
+            f"{duration_ms / 1000:.1f} seconds, "
+            f"{format_clock(self.start_ms)} to {format_clock(self.end_ms)}{loop_text}"
         )
 
         if hasattr(
@@ -1286,10 +1224,6 @@ class PlaybackMixin:
             self.sfx_preview.set_master_volume(self.preview_volume / 100)
         if hasattr(self, "update_music_preview_volume"):
             self.update_music_preview_volume()
-
-        self.preview_volume_label.setText(
-            f"{self.preview_volume}%"
-        )
 
         self.settings.setValue(
             PREVIEW_VOLUME,

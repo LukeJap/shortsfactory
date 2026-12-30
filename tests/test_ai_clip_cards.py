@@ -9,10 +9,6 @@ from PySide6.QtWidgets import QApplication
 from gui_app.main_window import ShortsFactoryWindow
 
 
-def _flat(text):
-    return " ".join(text.split(chr(10))[2:])
-
-
 def _card_text(candidate):
     app = QApplication.instance() or QApplication([])
     window = ShortsFactoryWindow()
@@ -37,32 +33,29 @@ def _card_text(candidate):
         app.processEvents()
 
 
-def test_card_leads_with_title_then_hook_and_shows_duration():
-    text, _tip = _card_text(
+def test_card_shows_title_times_and_score_with_the_rest_on_hover():
+    text, tip = _card_text(
         {"title": "Booth rental agreement revealed", "hook": "You both signed it."}
     )
-    lines = text.split("\n")
-
-    assert lines[0].startswith("AI PICK #1")
-    assert "35.0s" in lines[1]
-    body = _flat(text)
-    assert body.index("Booth rental agreement revealed") < body.index("You both signed it.")
+    title, times, score = text.split("\n")
+    assert title == "Booth rental agreement revealed"
+    assert times.endswith("35 seconds")
+    assert score.isdigit()
+    assert tip.startswith("You both signed it.")
     assert "Anchored by" not in text
 
 
 def test_card_without_title_falls_back_to_hook_then_quote():
     with_hook, _ = _card_text({"title": "", "hook": "You both signed it."})
-    assert _flat(with_hook).endswith("You both signed it.")
+    assert with_hook.split("\n")[0] == "You both signed it."
 
     quote_only, _ = _card_text({"title": "", "hook": ""})
-    assert "You both signed the booth rental" in _flat(quote_only)
+    assert quote_only.startswith("You both signed the booth rental")
 
 
 def test_generic_title_falls_through_to_hook():
     text, _ = _card_text({"title": "In this episode, a fight", "hook": "You both signed it."})
-
-    assert "In this episode" not in text
-    assert _flat(text).endswith("You both signed it.")
+    assert text.split("\n")[0] == "You both signed it."
 
 
 def test_transcript_quote_is_in_tooltip_and_generic_reason_is_hidden():

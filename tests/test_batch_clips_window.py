@@ -82,12 +82,12 @@ def _video(tmp_path):
 def test_controls_default_to_ten_clips_and_track_the_spinner(window):
     assert (window.batch_clips_spinbox.minimum(), window.batch_clips_spinbox.maximum()) == (1, 10)
     assert window.batch_clips_spinbox.value() == 10
-    assert window.batch_clips_button.text() == "Make 10 Clips"
+    assert window.batch_clips_button.text() == "Make 10 finished Shorts"
 
     window.batch_clips_spinbox.setValue(3)
-    assert window.batch_clips_button.text() == "Make 3 Clips"
+    assert window.batch_clips_button.text() == "Make 3 finished Shorts"
     window.batch_clips_spinbox.setValue(1)
-    assert window.batch_clips_button.text() == "Make 1 Clip"
+    assert window.batch_clips_button.text() == "Make 1 finished Short"
 
 
 def test_button_is_disabled_without_a_source_and_while_another_action_runs(window, tmp_path):
@@ -140,7 +140,7 @@ def test_no_transcript_explains_and_points_at_find_best_clips(window, tmp_path, 
     window.start_batch_clips()
 
     assert FakeRunner.instances == []
-    assert "no transcript" in messages[0] and "Find Best Clips" in messages[0]
+    assert "Find the best clips" in messages[0]
 
 
 def test_declining_the_confirmation_launches_nothing(window, tmp_path, monkeypatch):

@@ -59,6 +59,21 @@ def final_recap_record(
     }
 
 
+def narration_to_record(
+    context: RecapArtifactContext, inputs: RecapInputs, *, voice: str, narration_speed: float
+) -> list[dict[str, Any]]:
+    """Narrator parts with no recording that matches their words, voice and speed."""
+
+    recorded = load_voiceover_content_hashes(context.voiceover_manifest_path)
+    return [
+        segment
+        for segment in narration_segments(inputs.recap_script)
+        if recorded.get(segment["segment_id"])
+        != narration_content_hash(tts_text_for_segment(segment), voice, narration_speed)
+        or not wav_path_for_segment(segment["segment_id"], context.voiceover_dir).is_file()
+    ]
+
+
 def outdated_recap_steps(
     context: RecapArtifactContext,
     inputs: RecapInputs,
@@ -71,30 +86,22 @@ def outdated_recap_steps(
     warnings: list[str] = []
     recorded = load_voiceover_content_hashes(context.voiceover_manifest_path)
     if recorded:
-        changed = [
-            segment
-            for segment in narration_segments(inputs.recap_script)
-            if recorded.get(segment["segment_id"])
-            != narration_content_hash(
-                tts_text_for_segment(segment), voice, audio_settings["narration_speed"]
-            )
-            or not wav_path_for_segment(segment["segment_id"], context.voiceover_dir).is_file()
-        ]
+        changed = narration_to_record(
+            context, inputs, voice=voice, narration_speed=audio_settings["narration_speed"]
+        )
         if changed:
-            blocks = "block" if len(changed) == 1 else "blocks"
-            warnings.append(
-                f"Voiceover is out of date for {len(changed)} {blocks}. Press Generate Voiceover."
-            )
+            parts = "1 narrator part has" if len(changed) == 1 else f"{len(changed)} narrator parts have"
+            warnings.append(f"{parts} changed since the last recording. Build again.")
 
     sequence = _read(context.recap_sequence_path)
     made_from = sequence.get("inputs_hash")
     if made_from and made_from != sequence_inputs_hash(inputs):
-        warnings.append("The recap timeline was built from an older script. Press Generate Recap.")
+        warnings.append("The script changed since the recap was built. Build again.")
 
     if context.final_recap_path.is_file():
         record = _read(context.final_recap_metadata_path)
         if record and (
             warnings or record != final_recap_record(sequence, recorded, audio_settings)
         ):
-            warnings.append("The finished video is older than these changes. Export it again.")
+            warnings.append("The finished video is older than your changes. Build again, or export after editing.")
     return warnings

@@ -242,6 +242,8 @@ class ProjectMixin:
                 clear_clips_on_change=True,
             )
             self.clear_edit_history()
+            if hasattr(self, "load_persistent_title_state"):
+                self.load_persistent_title_state()
 
     def restore_project_view(self):
         """Second half of opening a project: needs the media's duration."""

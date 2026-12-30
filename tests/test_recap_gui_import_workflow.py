@@ -70,17 +70,6 @@ class _Preview:
         self.items.append(item)
 
 
-class _Combo:
-    def __init__(self):
-        self.value = ""
-
-    def blockSignals(self, _value):
-        pass
-
-    def setCurrentText(self, value):
-        self.value = value
-
-
 class _Settings:
     def __init__(self):
         self.values = {}
@@ -107,10 +96,8 @@ class _RecapWindow(recap_module.RecapMixin):
         self.recap_button = _Button()
         self.standard_short_button = _Button()
         self.recap_status_label = _Label()
-        self.recap_source_label = _Label()
         self.recap_episode_label = _Label()
         self.recap_script_preview = _Preview()
-        self.recap_script_source_combo = _Combo()
         self.generate_recap_sequence_button = _Button()
         self.generate_recap_voiceover_button = _Button()
         self.recap_open_editor_button = _Button()
@@ -322,21 +309,6 @@ def test_mode_stack_shows_only_the_active_workflow_page():
     assert window.recap_scroll_area.visible is False
 
 
-def test_local_ai_selection_clears_only_recap_script_state():
-    window = _RecapWindow()
-    window.recap_script_source = "external"
-    window.recap_active_script = _external_script()
-    window.recap_active_inputs = object()
-
-    window.select_local_recap_script()
-
-    assert window.recap_script_source == "local"
-    assert window.recap_active_script is None
-    assert window.recap_active_inputs is None
-    assert window.settings.values[recap_module.RECAP_SCRIPT_SOURCE] == "local"
-    assert window.video_path == Path("accepted_episode.mkv")
-
-
 def test_import_invokes_external_backend_and_persists_active_script(monkeypatch, tmp_path):
     calls = _patch_external_context(monkeypatch, tmp_path)
     window = _RecapWindow()
@@ -370,12 +342,9 @@ def test_valid_external_import_reports_block_counts_and_ordered_preview(monkeypa
 
     assert window.import_external_recap_script(tmp_path / "external.json") is True
 
-    assert "2 narration / 1 source moments" in window.recap_status_label.text
-    assert [item.split("  ")[1] for item in window.recap_script_preview.items] == [
-        "N_001",
-        "S_001",
-        "N_002",
-    ]
+    assert "2 narrator parts and 1 moment from" in window.recap_status_label.text
+    lines = window.recap_script_preview.items
+    assert len(lines) == 3 and lines[1].startswith("From the episode, ")
     assert "The letter changes everything." in window.recap_script_preview.items[0]
 
 
@@ -437,7 +406,6 @@ def test_import_resolves_against_the_episode_not_the_open_editor_base(monkeypatc
     assert window.import_external_recap_script(tmp_path / "external.json") is True
 
     assert captured["source"] == episode_path
-    assert window.recap_source_label.text == f"Source: {episode_path.name}"
 
 
 def test_import_falls_back_to_loaded_source_without_a_bound_context(monkeypatch, tmp_path):
@@ -495,9 +463,9 @@ def test_active_external_source_and_one_point_five_speed_are_preserved():
     window = _RecapWindow()
 
     window._set_recap_script_source("external")
-    window.recap_speed_changed("1.50x")
+    window.recap_speed_changed(1.5)
 
-    assert window.recap_script_source_combo.value == "Import AI Script"
+    assert window.recap_script_source == "external"
     assert window.recap_speed == 1.5
     assert window.recap_voice == "tara"
     assert window.settings.values[recap_module.RECAP_SPEED] == 1.5
@@ -518,7 +486,7 @@ def test_recap_pitch_settings_are_persisted_separately_from_overall_speed():
 def test_recap_narration_speed_is_persisted_separately_from_overall_speed():
     window = _RecapWindow()
 
-    window.recap_speed_changed("1.50x")
+    window.recap_speed_changed(1.5)
     window.recap_narration_speed_changed(0.9)
 
     assert window.recap_speed == 1.5
@@ -533,8 +501,8 @@ def test_empty_session_does_not_claim_stale_recap_identity():
 
     window.refresh_recap_status()
 
-    assert window.recap_episode_label.text == "Episode: not checked"
-    assert window.recap_status_label.text == "Load a source video to begin AI Recap."
+    assert window.recap_episode_label.text == ""
+    assert window.recap_status_label.text == "Open an episode first."
     assert window.generate_recap_sequence_button.enabled is False
 
 

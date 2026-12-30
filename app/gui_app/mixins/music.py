@@ -162,17 +162,13 @@ class MusicMixin:
 
         self.music_path = path
 
-        self.music_label.setText(
-            self.music_path.name
-        )
+        self.music_label.setText(self.music_path.stem)
 
-        self.clear_music_button.setEnabled(
+        self.clear_music_button.setVisible(
             True
         )
 
-        self.music_button.setText(
-            "♫ Change Music"
-        )
+        self.music_button.setText("Change")
 
         self.configure_music_preview()
         self.mark_project_changed()
@@ -182,17 +178,13 @@ class MusicMixin:
 
         self.music_path = None
 
-        self.music_label.setText(
-            "No background music"
-        )
+        self.music_label.setText("No music")
 
-        self.clear_music_button.setEnabled(
+        self.clear_music_button.setVisible(
             False
         )
 
-        self.music_button.setText(
-            "♫ Add Music"
-        )
+        self.music_button.setText("Add music")
 
         self.configure_music_preview()
         self.mark_project_changed()
@@ -312,9 +304,7 @@ class MusicMixin:
             f"Music volume: {self.music_volume}%"
         )
 
-        self.generate_button.setText(
-            "Adding Music..."
-        )
+        self.generate_button.setText("Adding music…")
 
         self.set_render_progress_stage(
             "music"
@@ -355,9 +345,7 @@ class MusicMixin:
             True
         )
 
-        self.generate_button.setText(
-            "Generate Again"
-        )
+        self.generate_button.setText("Export")
 
         self.find_clips_button.setEnabled(
             self.video_path is not None
