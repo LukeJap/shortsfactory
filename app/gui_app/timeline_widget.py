@@ -87,6 +87,7 @@ class SuggestionSlider(QSlider):
         ] = []
 
         self.selected_suggestion_index: int | None = None
+        self._stack_rows: dict | None = None
 
         self.selection_start = 0
         self.selection_end = 0
@@ -1085,137 +1086,48 @@ class SuggestionSlider(QSlider):
             end_ms,
         )
 
+    def stacked_clips(self, kind: str, max_rows: int) -> tuple[list[tuple[int, int]], dict[str, int]]:
+        """Every clip of one kind: when each starts and ends, and which row it gets.
+
+        Kept for the length of one repaint, which asks for it once per clip."""
+        if self._stack_rows is not None and (kind, max_rows) in self._stack_rows:
+            return self._stack_rows[(kind, max_rows)]
+
+        kinds = {"RECAP_VISUAL_FX", "RECAP_MOTION"} if kind == "VISUALS" else {kind}
+        clips = sorted(
+            (*self.clip_time_bounds_ms(clip), str(clip.get("id", "") or ""))
+            for clip in self.asset_clips
+            if isinstance(clip, dict)
+            and str(clip.get("kind", "") or "").upper() in kinds
+            and not clip.get("deleted", False)
+        )
+        row_ends = [-1] * max_rows
+        row_by_id: dict[str, int] = {}
+        for start_ms, end_ms, clip_id in clips:
+            free = [row for row, row_end in enumerate(row_ends) if start_ms >= row_end]
+            row = free[0] if free else row_ends.index(min(row_ends))
+            row_ends[row] = max(row_ends[row], end_ms)
+            row_by_id[clip_id] = row
+
+        result = [(start_ms, end_ms) for start_ms, end_ms, _id in clips], row_by_id
+        if self._stack_rows is not None:
+            self._stack_rows[(kind, max_rows)] = result
+        return result
+
     def asset_clip_stack_row(
         self,
         clip: dict,
         kind: str,
         max_rows: int = 3,
     ) -> tuple[int, int]:
-
-        clip_id = str(
-            clip.get(
-                "id",
-                "",
-            )
-            or ""
-        )
-        visual_kinds = {"RECAP_VISUAL_FX", "RECAP_MOTION"}
-        siblings = [
-            candidate
-            for candidate in self.asset_clips
-            if isinstance(
-                candidate,
-                dict,
-            )
-            and (
-                str(candidate.get("kind", "") or "").upper() in visual_kinds
-                if kind == "VISUALS"
-                else str(candidate.get("kind", "") or "").upper() == kind
-            )
-            and not bool(
-                candidate.get(
-                    "deleted",
-                    False,
-                )
-            )
-        ]
-
-        if len(siblings) <= 1:
+        """Which row a clip is drawn in, and how many rows it shares the lane with."""
+        times, row_by_id = self.stacked_clips(kind, max_rows)
+        start_ms, end_ms = self.clip_time_bounds_ms(clip)
+        overlapping = sum(start < end_ms and end > start_ms for start, end in times)
+        if overlapping <= 1:
             return 0, 1
-
-        siblings.sort(
-            key=lambda candidate: (
-                self.clip_time_bounds_ms(
-                    candidate
-                )[0],
-                self.clip_time_bounds_ms(
-                    candidate
-                )[1],
-                str(
-                    candidate.get(
-                        "id",
-                        "",
-                    )
-                    or ""
-                ),
-            )
-        )
-
-        target_start, target_end = self.clip_time_bounds_ms(
-            clip
-        )
-        overlapping = [
-            candidate
-            for candidate in siblings
-            if (
-                self.clip_time_bounds_ms(
-                    candidate
-                )[0]
-                < target_end
-                and self.clip_time_bounds_ms(
-                    candidate
-                )[1]
-                > target_start
-            )
-        ]
-
-        if len(overlapping) <= 1:
-            return 0, 1
-
-        rows_end = [-1] * max_rows
-        row_by_id: dict[str, int] = {}
-
-        for candidate in siblings:
-            start_ms, end_ms = self.clip_time_bounds_ms(
-                candidate
-            )
-            candidate_id = str(
-                candidate.get(
-                    "id",
-                    "",
-                )
-                or ""
-            )
-
-            row = None
-            for row_index, row_end in enumerate(
-                rows_end
-            ):
-                if start_ms >= row_end:
-                    row = row_index
-                    break
-
-            if row is None:
-                row = min(
-                    range(
-                        len(
-                            rows_end
-                        )
-                    ),
-                    key=lambda index: rows_end[index],
-                )
-
-            rows_end[row] = max(
-                rows_end[row],
-                end_ms,
-            )
-            row_by_id[candidate_id] = row
-
-        return (
-            row_by_id.get(
-                clip_id,
-                0,
-            ),
-            min(
-                max_rows,
-                max(
-                    2,
-                    len(
-                        overlapping
-                    ),
-                ),
-            ),
-        )
+        row = row_by_id.get(str(clip.get("id", "") or ""), 0)
+        return row, min(max_rows, max(2, overlapping))
 
 
     def asset_clip_lane(
@@ -2554,8 +2466,12 @@ class SuggestionSlider(QSlider):
                     painter, start, end, lanes["visual_top"] + 3,
                     lanes["visual_height"] - 6, theme.color("visual", 150),
                 )
-        for clip in self.asset_clips:
-            self.draw_asset_clip(painter, clip)
+        self._stack_rows = {}
+        try:
+            for clip in self.asset_clips:
+                self.draw_asset_clip(painter, clip)
+        finally:
+            self._stack_rows = None  # clips can move before the next repaint
         if self.selection_end > self.selection_start:
             self._paint_clip_edges(painter, lanes)
 

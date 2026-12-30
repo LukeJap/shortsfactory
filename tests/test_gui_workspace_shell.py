@@ -952,3 +952,19 @@ def test_non_emoji_timeline_double_click_never_requests_emoji_swap():
         assert swaps == ["sfx"]
     finally:
         _close(app, window)
+
+
+def test_timeline_rows_follow_a_clip_that_moved_since_the_last_repaint():
+    from gui_app.timeline_widget import SuggestionSlider
+
+    _app = QApplication.instance() or QApplication([])
+    timeline = SuggestionSlider(Qt.Orientation.Horizontal)
+    timeline.setRange(0, 60_000)
+    still = {"id": "a", "kind": "SFX", "start": 1.0, "end": 3.0}
+    moved = {"id": "b", "kind": "SFX", "start": 2.0, "end": 4.0}
+    timeline.asset_clips = [still, moved]
+    timeline.grab()
+    assert timeline.asset_clip_stack_row(moved, "SFX") == (1, 2)
+    moved.update(start=10.0, end=12.0)
+    timeline.grab()
+    assert timeline.asset_clip_stack_row(moved, "SFX") == (0, 1)

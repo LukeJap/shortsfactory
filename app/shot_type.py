@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 SAMPLE_INTERVAL_SECONDS = 0.55
 MAX_SAMPLES_PER_SHOT = 18
+MAX_FRAMES_TO_WALK = 300
 MIN_FACE_SIZE = 38
 
 
@@ -156,6 +157,29 @@ def classify_shot(
     )
 
 
+class FrameReader:
+    """Reads the frame at each time asked for, walking forward when it can.
+
+    Jumping makes the decoder start over from the last full picture, up to ten
+    seconds back, so doing that for every sample took half a minute a clip."""
+
+    def __init__(self, capture: Any, position_msec: int):
+        self.capture = capture
+        self.position_msec = position_msec
+        self.fps = float(capture.get(5) or 0.0)  # 5 is CAP_PROP_FPS
+        self.next_frame: int | None = None
+
+    def read(self, seconds: float) -> tuple[bool, Any]:
+        wanted = int(seconds * self.fps + 0.5)  # how OpenCV picks the frame for a time
+        ahead = None if self.next_frame is None else wanted - self.next_frame
+        if self.fps <= 0 or ahead is None or not 0 <= ahead <= MAX_FRAMES_TO_WALK:
+            self.capture.set(self.position_msec, seconds * 1000.0)
+        elif not all(self.capture.grab() for _ in range(ahead)):
+            return False, None
+        self.next_frame = wanted + 1
+        return self.capture.read()
+
+
 def analyze_shots(
     video_path: Path,
     absolute_start: float,
@@ -186,6 +210,7 @@ def analyze_shots(
         raise RuntimeError("OpenCV could not open the video.")
 
     shots: list[dict[str, Any]] = []
+    frames = FrameReader(capture, cv2.CAP_PROP_POS_MSEC)
 
     try:
 
@@ -228,12 +253,7 @@ def analyze_shots(
 
             for local_time in sample_times:
 
-                capture.set(
-                    cv2.CAP_PROP_POS_MSEC,
-                    (absolute_start + local_time) * 1000.0,
-                )
-
-                ok, frame = capture.read()
+                ok, frame = frames.read(absolute_start + local_time)
 
                 if not ok or frame is None:
                     continue
