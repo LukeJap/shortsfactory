@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QListWidget, QPushButton
 
 from gui_app.helpers import confirm_message, show_message
@@ -48,6 +50,35 @@ def test_long_messages_wrap_inside_the_window(opened):
     assert words.wordWrap()
     assert words.width() <= window.width()
     assert words.height() >= words.heightForWidth(words.width())
+
+
+def test_a_long_file_path_wraps_too(opened):
+    path = r"C:\Users\someone\Desktop\ShortsFactory\batches\a_very_long_episode_name_2026-12-30_151700"
+    confirm_message(None, "Make 10?", f"They go in {path}")
+    window = opened["seen"][0]
+    words = next(lb for lb in window.findChildren(QLabel) if "They go in" in lb.text())
+    longest = max(words.text().split("\u200b"), key=len)
+    assert words.fontMetrics().horizontalAdvance(longest) <= words.width()
+    assert words.height() >= words.heightForWidth(words.width()) > 2 * words.fontMetrics().height()
+
+
+def _press_enter(window):
+    QTest.keyClick(window, Qt.Key.Key_Return)
+
+
+def test_enter_never_starts_a_long_job(opened):
+    opened["act"] = _press_enter
+    assert confirm_message(None, "Make 10?", LONG, yes="Make them") is False
+    assert ask.ask_for_line(None, "Title", "Old") == "Old"  # but it does save typing
+
+
+def test_enter_with_nothing_typed_picks_no_emoji(opened):
+    chosen = []
+    opened["act"] = _press_enter
+    ask.pick_emoji(
+        None, [{"path": "a.png"}, {"path": "b.png"}], lambda _window, **choice: chosen.append(choice)
+    )
+    assert chosen == []
 
 
 def test_only_the_yes_button_confirms(opened):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -23,20 +24,25 @@ from .common import button, column, label, row
 EMOJI_IN_A_ROW = 6
 
 
+def _can_wrap(words: str) -> str:
+    """Lets a long file path break at its slashes instead of running off the window."""
+    return re.sub(r"([\\/])(?=\S)", "\\1\u200b", words)
+
+
 def small_window(parent, title: str, note: str = "", width: int = 460) -> QDialog:
     window = QDialog(parent if isinstance(parent, QWidget) else None)
     window.setWindowTitle(title)
     window.setFixedWidth(width)
     window.setLayout(column(label(title, "Heading", wrap=True), margins=(28, 24, 28, 24), spacing=16))
     if note:
-        window.layout().addWidget(label(note, wrap=True))
+        window.layout().addWidget(label(_can_wrap(note), wrap=True))
     return window
 
 
-def _finish(window: QDialog, yes: str, no: str = "Cancel") -> bool:
+def _finish(window: QDialog, yes: str, no: str = "Cancel", enter_means_yes: bool = True) -> bool:
     accept = button(yes, "Primary", window.accept)
-    accept.setDefault(True)
     buttons = [button(no, "", window.reject), accept] if no else [accept]
+    (accept if enter_means_yes else buttons[0]).setDefault(True)
     for choice in buttons:
         choice.setMinimumWidth(104)
     window.layout().addLayout(row(None, *buttons))
@@ -46,12 +52,13 @@ def _finish(window: QDialog, yes: str, no: str = "Cancel") -> bool:
 def say(parent, title: str, words: str, detail: str = "") -> None:
     window = small_window(parent, title, words)
     if detail:
-        window.layout().addWidget(label(detail, "Soft", wrap=True))
+        window.layout().addWidget(label(_can_wrap(detail), "Soft", wrap=True))
     _finish(window, "OK", no="")
 
 
 def confirm(parent, title: str, words: str, yes: str = "OK") -> bool:
-    return _finish(small_window(parent, title, words), yes)
+    # Enter cancels: some of these start long jobs, and Enter is easy to hit by accident.
+    return _finish(small_window(parent, title, words), yes, enter_means_yes=False)
 
 
 def ask_for_line(parent, title: str, words: str) -> str | None:
@@ -100,6 +107,7 @@ def pick_emoji(parent, pictures: list[dict], choose: Callable) -> None:
         words = picture.get("description", path.stem)
         choice = QPushButton()
         choice.setObjectName("Icon")
+        choice.setAutoDefault(False)  # or Enter would pick the first picture
         choice.setToolTip(words)
         choice.setFixedSize(74, 74)
         choice.setIconSize(QSize(64, 64))
