@@ -1589,7 +1589,7 @@ class RecapMixin:
                 editor_plan_path,
             )
         except (OSError, ValueError, RecapInputError, RecapRenderError, RecapEffectsError) as exc:
-            message = f"Caption-free Recap editor base is unavailable: {exc}"
+            message = f"The recap could not be opened for editing. {exc}"
             self.append_recap_log(f"ERROR: {message}")
             # The Recap never opened, so the next edit must not go into its plan.
             if hasattr(self, "load_editor_asset_plan_state"):
