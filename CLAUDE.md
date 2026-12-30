@@ -68,6 +68,9 @@ tests/                          ~60 test modules, all pure-python/headless
 - Square corners, plain sentence-case words, no gradients, cyan or purple.
   Colours come only from `theme.py`; `tests/test_look.py` checks that, plus
   readable contrast and no cut-off buttons from 1180x700 up.
+- Every pop-up is built in `panels/ask.py`; never use QMessageBox or
+  QInputDialog directly. `app/preview_colors.py` gives the live preview the
+  export's exact colors (tested against FFmpeg).
 - Panels create controls as attributes of the window (`win.play_button`),
   because the mixins look them up there by name.
 - Qt event overrides (`resizeEvent`, `dropEvent`...) go in `main_window.py`.

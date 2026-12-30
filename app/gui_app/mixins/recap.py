@@ -39,13 +39,8 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
     QFileDialog,
-    QLabel,
     QMessageBox,
-    QPlainTextEdit,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -169,6 +164,7 @@ from ..settings_keys import (
 from .. import audio_debug
 from ..constants import ROOT
 from ..helpers import counted, format_clock, run_with_wait_box, show_message
+from ..panels.ask import ask_for_text
 
 
 def recap_script_picker_start_directory(window) -> Path:
@@ -610,21 +606,12 @@ class RecapMixin:
             self.import_external_recap_script(Path(path))
 
     def open_recap_paste_dialog(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Paste a recap script")
-        layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel("Paste the whole script here (JSON)."))
-        editor = QPlainTextEdit()
-        editor.setPlaceholderText('{"schema_version": 2, "segments": [...]}')
-        layout.addWidget(editor)
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok
+        pasted = ask_for_text(
+            self, "Paste a script", "Paste the whole script, from the first { to the last }.",
+            yes="Use it", height=300,
         )
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.import_pasted_recap_script(editor.toPlainText())
+        if pasted is not None:
+            self.import_pasted_recap_script(pasted)
 
     def _accepted_recap_context(self) -> tuple[dict, dict]:
         context = self._active_recap_artifact_context()

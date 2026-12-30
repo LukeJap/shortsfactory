@@ -13,10 +13,11 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QProcess
-from PySide6.QtWidgets import QInputDialog, QListWidgetItem
+from PySide6.QtWidgets import QListWidgetItem
 
 from ..constants import ROOT
 from ..helpers import format_clock
+from ..panels.ask import ask_for_text
 from ..panels.words import CUT_ROLE, EDITED_ROLE, TIME_ROLE
 from transcript_corrections_store import (
     load_episode_corrections,
@@ -649,17 +650,10 @@ class TranscriptMixin:
             ),
         )
 
-        corrected_text, accepted = QInputDialog.getMultiLineText(
-            self,
-            "Correct Transcript",
-            (
-                "Edit exactly what should appear in the captions.\n"
-                "Timing will stay attached to this spoken segment."
-            ),
-            current_text,
+        corrected_text = ask_for_text(
+            self, "Fix words", "This is what the captions will say.", current_text
         )
-
-        if not accepted:
+        if corrected_text is None:
             return
 
         corrected_text = " ".join(

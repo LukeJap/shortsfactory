@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -37,7 +36,9 @@ from PySide6.QtWidgets import (
 import batch_launcher as launcher
 
 from ..constants import ROOT
-from ..helpers import confirm_message, show_message
+from ..helpers import confirm_message, counted, show_message
+from ..panels.common import label
+from ..panels.waves import WaveProgressBar
 
 # How long to wait, after the runner's process tree is killed, for stragglers
 # to exit before restoring the pinned files (a restore that races an in-flight
@@ -195,22 +196,26 @@ class BatchClipsDialog(QDialog):
 
     def __init__(self, parent: QWidget, count: int, out_dir: Path):
         super().__init__(parent)
-        self.setWindowTitle(f"Make {count} Clips")
+        self.setWindowTitle(f"Making {counted(count, 'Short')}")
         self.setModal(True)
         self.setMinimumSize(640, 420)
         self._out_dir = out_dir
         self._running = True
 
         layout = QVBoxLayout(self)
-        self.status_label = QLabel("Starting...")
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(14)
+        layout.addWidget(label(self.windowTitle(), "Heading"))
+        self.status_label = QLabel("Getting ready")
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 
-        self.bar = QProgressBar()
+        self.bar = WaveProgressBar()
         self.bar.setRange(0, 0)  # busy until the clip count is known
         layout.addWidget(self.bar)
 
         self.log = QPlainTextEdit()
+        self.log.setObjectName("Log")
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(5000)
         layout.addWidget(self.log, 1)
@@ -223,6 +228,7 @@ class BatchClipsDialog(QDialog):
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.clicked.connect(self._cancel_clicked)
         self.close_button = QPushButton("Close")
+        self.close_button.setObjectName("Primary")
         self.close_button.setVisible(False)
         self.close_button.clicked.connect(self.accept)
         buttons.addWidget(self.open_button)
@@ -247,24 +253,22 @@ class BatchClipsDialog(QDialog):
         self.open_button.setVisible(result.get("status") != "cancelled" or result.get("ok", 0) > 0)
         status = result["status"]
         if status == "completed":
-            text = f"Done: {result['ok']} clip(s) rendered"
+            text = f"{counted(result['ok'], 'Short')} finished"
             if result["failed"]:
                 text += f", {result['failed']} failed"
             text += f".\n{result['out_dir']}"
         elif status == "cancelled":
             text = (
-                f"Cancelled after {result['ok']} finished clip(s). "
-                f"Orphaned ffmpeg found: {result['orphans_found']} "
-                f"(killed {result['orphans_killed']})."
+                f"Stopped. {counted(result['ok'], 'Short')} finished before that."
             )
         else:
-            text = f"The batch failed (exit code {result['exit_code']}). See the log."
+            text = "Something went wrong. The last lines below say what."
         if result.get("restore_error"):
             text += (
-                f"\nWARNING: could not restore your editor state: {result['restore_error']}"
+                f"\nThe clip you were editing could not be put back: {result['restore_error']}"
             )
         else:
-            text += "\nYour editor state was restored."
+            text += "\nThe clip you were editing is back as you left it."
         self.bar.setRange(0, 1)
         self.bar.setValue(1 if status == "completed" else 0)
         self.status_label.setText(text)
@@ -272,7 +276,7 @@ class BatchClipsDialog(QDialog):
     # -- interaction ---------------------------------------------------
     def _cancel_clicked(self) -> None:
         self.cancel_button.setEnabled(False)
-        self.status_label.setText("Cancelling... stopping the render and cleaning up.")
+        self.status_label.setText("Stopping and tidying up")
         self.cancel_requested.emit()
 
     def _open_folder(self) -> None:
@@ -400,12 +404,11 @@ class BatchClipsMixin:
         out_dir = launcher.new_batch_dir(self.video_path)
         confirmed = confirm_message(
             self,
-            "Make Clips",
-            f"Render up to {count} finished Shorts from {self.video_path.name}?\n\n"
-            f"Roughly 1-3 minutes per clip. The editor is locked while it runs: "
-            f"the batch reuses the app's working files, so your current editor "
-            f"state is saved first and restored afterwards (generated previews may "
-            f"need regenerating).\n\nOutput: {out_dir}",
+            f"Make {counted(count, 'finished Short')}?",
+            f"It takes 1 to 3 minutes for each one, and you can't edit until it's done. "
+            f"The clip you're on now is saved and comes back afterwards.\n\n"
+            f"They go in {out_dir}",
+            yes="Make them",
         )
         if not confirmed:
             return

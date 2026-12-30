@@ -16,8 +16,6 @@ from PySide6.QtCore import QEventLoop, Qt, QTimer
 from PySide6.QtWidgets import (
     QDialog,
     QLabel,
-    QMessageBox,
-    QProgressBar,
     QVBoxLayout,
     QWidget,
 )
@@ -34,34 +32,16 @@ def format_clock(milliseconds: int) -> str:
     return f"{minutes}:{seconds % 60:02d}"
 
 
-def show_message(parent, icon, title, text, *, detail=None):
-    box = QMessageBox(parent)
-    box.setIcon(icon)
-    box.setWindowTitle(title)
-    box.setText(text)
-    if detail:
-        box.setInformativeText(detail)
-    label = box.findChild(QLabel, "qt_msgbox_label")
-    if label is not None:
-        label.setWordWrap(True)
-    return box.exec()
+def show_message(parent, _icon, title, text, *, detail=None):
+    from .panels.ask import say
+
+    say(parent, title, text, detail or "")
 
 
-def confirm_message(parent, title, text) -> bool:
-    """Ok/Cancel question in the same word-wrapped, app-styled box as
-    show_message(). True only when the user picks Ok."""
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Icon.Question)
-    box.setWindowTitle(title)
-    box.setText(text)
-    box.setStandardButtons(
-        QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel
-    )
-    box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-    label = box.findChild(QLabel, "qt_msgbox_label")
-    if label is not None:
-        label.setWordWrap(True)
-    return box.exec() == QMessageBox.StandardButton.Ok
+def confirm_message(parent, title, text, yes="OK") -> bool:
+    from .panels.ask import confirm
+
+    return confirm(parent, title, text, yes)
 
 
 class _WaitBox(QDialog):
@@ -73,12 +53,15 @@ class _WaitBox(QDialog):
         self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
         self.setModal(True)
         self.setMinimumWidth(380)
+        from .panels.waves import WaveProgressBar
+
         label = QLabel(text)
         label.setWordWrap(True)
-        bar = QProgressBar()
+        bar = WaveProgressBar()
         bar.setRange(0, 0)
-        bar.setTextVisible(False)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(16)
         layout.addWidget(label)
         layout.addWidget(bar)
 

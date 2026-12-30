@@ -181,7 +181,7 @@ def test_confirmed_start_wraps_the_runner_with_the_spinner_count(window, tmp_pat
               "restored": [], "removed": [], "restore_error": ""}
     runner.running = False
     runner.finished_run.emit(result)
-    assert "restored" in window.batch_dialog.status_label.text()
+    assert "is back as you left it" in window.batch_dialog.status_label.text()
     assert window.batch_dialog.close_button.isVisibleTo(window.batch_dialog)
     window.batch_dialog.accept()
 

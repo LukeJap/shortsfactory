@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QInputDialog, QLabel, QWidget
+from PySide6.QtWidgets import QLabel, QWidget
 
 from canvas_config import OUTPUT_WIDTH
 from persistent_title import (
@@ -18,6 +18,7 @@ from persistent_title import (
 )
 
 from ..outlined_text import OutlinedTextLabel, Run, font_pixel_size
+from ..panels.ask import ask_for_line
 from ..widgets import YouTubeShortsMockOverlay
 from .resize_geometry import (
     CORNER_NAMES,
@@ -364,13 +365,8 @@ class PersistentTitleMixin:
         self.update_persistent_title_preview()
 
     def edit_persistent_title_from_preview(self):
-        title, accepted = QInputDialog.getText(
-            self,
-            "Edit video title",
-            "Video title:",
-            text=self.current_persistent_video_title(),
-        )
-        if not accepted:
+        title = ask_for_line(self, "Title on the video", self.current_persistent_video_title())
+        if title is None:
             return
         self.persistent_title_input.setText(title)
         self.select_persistent_title_preview(True)

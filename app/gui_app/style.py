@@ -112,7 +112,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus,
 QPlainTextEdit:focus, QTextEdit:focus { border-color: $main; }
 QLineEdit#TitleField { font-size: 18px; padding: 9px 14px; }
-QTextEdit#Log { font-family: Consolas; font-size: 13px; font-weight: 400; }
+QTextEdit#Log, QPlainTextEdit#Log { font-family: Consolas; font-size: 13px; font-weight: 400; }
 QSpinBox::up-button, QSpinBox::down-button,
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0; border: none; }
 QComboBox::drop-down { width: 30px; border: none; }
@@ -157,10 +157,6 @@ QProgressBar::chunk { background: $action; }
 QToolTip {
     background: $ink; color: $bg; border: none; padding: 7px 10px; font-size: 14px;
 }
-
-/* ---- message boxes ---- */
-QMessageBox QLabel#qt_msgbox_label { min-width: 300px; max-width: 520px; font-weight: 600; }
-QMessageBox QPushButton, QDialogButtonBox QPushButton { min-width: 84px; }
 
 /* ---- editing handles on the video (never exported) ---- */
 QLabel#EmojiPreviewOverlay:hover, QLabel#CaptionPreviewOverlay:hover { border: 2px solid $action; }

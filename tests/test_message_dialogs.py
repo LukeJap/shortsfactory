@@ -1,64 +1,89 @@
+"""The small windows: long words wrap inside them, and only the yes button means yes."""
+
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import pytest
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QListWidget, QPushButton
 
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
+from gui_app.helpers import confirm_message, show_message
+from gui_app.panels import ask
+from gui_app.style import stylesheet
 
-from gui_app.helpers import show_message
-
-
-def _app():
-    return QApplication.instance() or QApplication([])
+LONG = "The narrator's voice server isn't running. Start it, then try again. " * 3
 
 
-def test_show_message_enables_word_wrap_on_the_label(monkeypatch):
-    _app()
-    captured = {}
+@pytest.fixture
+def opened(monkeypatch):
+    """Runs `act(window)` instead of waiting for someone to click."""
+    app = QApplication.instance() or QApplication([])
+    app.setStyleSheet(stylesheet())
+    state = {"act": lambda window: window.reject(), "seen": []}
 
-    def fake_exec(self):
-        label = self.findChild(QLabel, "qt_msgbox_label")
-        captured["wrap"] = label.wordWrap() if label is not None else None
-        return QMessageBox.StandardButton.Ok
+    def fake_exec(window):
+        window.show()
+        app.processEvents()
+        state["seen"].append(window)
+        state["act"](window)
+        return window.result()
 
-    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    yield state
+    app.setStyleSheet("")
 
-    show_message(None, QMessageBox.Icon.Warning, "Title", "Some long message text.")
 
-    assert captured["wrap"] is True
+def _press(words):
+    def act(window):
+        next(b for b in window.findChildren(QPushButton) if b.text() == words).click()
+
+    return act
+
+
+def test_long_messages_wrap_inside_the_window(opened):
+    show_message(None, None, "Recap", LONG, detail="Connection refused")
+    window = opened["seen"][0]
+    words = next(label for label in window.findChildren(QLabel) if label.text() == LONG)
+    assert words.wordWrap()
+    assert words.width() <= window.width()
+    assert words.height() >= words.heightForWidth(words.width())
+
+
+def test_only_the_yes_button_confirms(opened):
+    opened["act"] = _press("Make them")
+    assert confirm_message(None, "Make 10?", LONG, yes="Make them") is True
+    opened["act"] = _press("Cancel")
+    assert confirm_message(None, "Make 10?", LONG, yes="Make them") is False
+    opened["act"] = lambda window: window.close()
+    assert confirm_message(None, "Make 10?", LONG, yes="Make them") is False
+
+
+def test_cancelled_questions_change_nothing(opened):
+    assert ask.ask_for_line(None, "Title", "Old") is None
+    assert ask.ask_for_text(None, "Fix words", "", "Old") is None
+    assert ask.pick_from_list(None, "Change sound", ["a", "b"], 1, "Use it") is None
+
+
+def test_answers_come_back(opened):
+    opened["act"] = _press("Save")
+    assert ask.ask_for_line(None, "Title", "Old") == "Old"
+    assert ask.ask_for_text(None, "Fix words", "", "Two\nlines") == "Two\nlines"
+
+    def pick_first(window):
+        window.findChild(QListWidget).setCurrentRow(0)
+        _press("Use it")(window)
+
+    opened["act"] = pick_first
+    assert ask.pick_from_list(None, "Change sound", ["a", "b"], 1, "Use it") == 0
 
 
 def test_no_static_qmessagebox_calls_remain_under_gui_app():
     app_dir = Path(__file__).resolve().parent.parent / "app" / "gui_app"
-    pattern = re.compile(r"QMessageBox\.(warning|information|critical)\(")
+    pattern = re.compile(r"QMessageBox\.(warning|information|critical)\(|QInputDialog")
     offenders = [
         str(path.relative_to(app_dir))
         for path in app_dir.rglob("*.py")
         if pattern.search(path.read_text(encoding="utf-8"))
     ]
     assert offenders == []
-
-
-def test_confirm_message_wraps_and_only_ok_confirms(monkeypatch):
-    from gui_app.helpers import confirm_message
-
-    _app()
-    captured = {}
-
-    def fake_exec(self):
-        label = self.findChild(QLabel, "qt_msgbox_label")
-        captured["wrap"] = label.wordWrap() if label is not None else None
-        captured["default"] = self.defaultButton().text() if self.defaultButton() else None
-        return captured["answer"]
-
-    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
-
-    captured["answer"] = QMessageBox.StandardButton.Ok
-    assert confirm_message(None, "Title", "Long question text.") is True
-    assert captured["wrap"] is True
-    captured["answer"] = QMessageBox.StandardButton.Cancel
-    assert confirm_message(None, "Title", "Long question text.") is False
-    assert "Cancel" in captured["default"]  # the safe choice is the default
