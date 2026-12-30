@@ -50,7 +50,7 @@ GROUPS = (
         ("handle", "Corners that resize captions"),
     )),
     ("Timeline", (
-        ("video", "Clip, behind the waves"),
+        ("video", "Clip"),
         ("playhead", "Playing position"),
         ("cut", "Line under cut-out parts"),
         ("sound", "Sounds"),
@@ -185,7 +185,7 @@ class ColorWindow(QDialog):
         self._note = label("", "Soft", wrap=True)
         self.square, self.bar = ColorSquare(), HueBar()
         self.square.moved.connect(self._picked)
-        self.bar.moved.connect(self._picked)
+        self.bar.moved.connect(self._hue_picked)
         self.code = QLineEdit()
         self.code.setMaxLength(7)
         self.code.setFixedWidth(120)
@@ -323,6 +323,12 @@ class ColorWindow(QDialog):
             theme.change(name, value)
         self._show_values()
         self._win.show_colors(settled)
+
+    def _hue_picked(self, settled: bool) -> None:
+        """Black, grey and white have no hue to change, so give them some colour first."""
+        self.square.strength = max(self.square.strength, 0.35)
+        self.square.light = max(self.square.light, 0.35)
+        self._picked(settled)
 
     def _picked(self, settled: bool) -> None:
         if not getattr(self, "_dragging", False):

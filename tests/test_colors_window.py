@@ -121,6 +121,17 @@ def test_dragging_in_the_square_changes_the_colour_and_saves_it(window):
     assert theme.colors() == theme.PALETTES["dark"]
 
 
+@pytest.mark.parametrize("name", ["bg", "ink", "knob", "track"])
+def test_the_rainbow_bar_works_on_black_grey_and_white(window, name):
+    panel = window.color_window
+    panel.choose((name, 0))
+    bar, seen = panel.bar, set()
+    for share in (0.2, 0.5, 0.8):
+        QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=QPoint(round(bar.width() * share), 5))
+        seen.add(getattr(theme.colors(), name))
+    assert len(seen) == 3
+
+
 def test_a_typed_code_works_and_half_a_code_does_nothing(window):
     panel = window.color_window
     panel.choose(("bg", 0))
