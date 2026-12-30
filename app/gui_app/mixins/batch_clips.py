@@ -144,11 +144,17 @@ class BatchClipsRunner(QObject):
 
         # Let anything the tree-kill (or a crash) left behind exit before
         # touching the pinned files.
-        orphans = launcher.new_pids(self._ffmpeg_before, launcher.running_pids())
+        def left_behind() -> set[int]:
+            return launcher.pids_mentioning(
+                launcher.new_pids(self._ffmpeg_before, launcher.running_pids()),
+                [self._output_dir_state, self._out_dir],
+            )
+
+        orphans = left_behind()
         deadline = time.monotonic() + SETTLE_SECONDS
         while orphans and time.monotonic() < deadline:
             time.sleep(0.2)
-            orphans = launcher.new_pids(self._ffmpeg_before, launcher.running_pids())
+            orphans = left_behind()
         orphans_killed = 0
         if orphans and (self._cancelled or exit_code != 0):
             orphans_killed = launcher.kill_pids(orphans)

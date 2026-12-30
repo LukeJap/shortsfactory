@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QMessageBox
 from ..constants import ROOT
 from ..helpers import format_clock, show_message
 from pipeline_paths import WORK_DIR
+from render_problems import left_out
 
 try:
     from render_archive import archive_final_video
@@ -345,6 +346,7 @@ class RenderPipelineMixin:
             )
         )
         self.render_progress_last_value = 0
+        self.render_said = ""
         self.render_progress_bar.setRange(
             0,
             100,
@@ -546,8 +548,11 @@ class RenderPipelineMixin:
                 100
             )
             self.render_progress_stage_label.setText("Your video is ready")
+            missing = left_out(self.render_said)
             self.render_progress_time_label.setText(
-                f"It took {format_clock(elapsed * 1000)}"
+                f"Made without {missing}. Details says why"
+                if missing
+                else f"It took {format_clock(elapsed * 1000)}"
             )
             self.show_progress_strip(words=True, bar=False)
         else:
@@ -965,6 +970,7 @@ class RenderPipelineMixin:
         )
 
         if data:
+            self.render_said += data
             self.append_live_render_log(data, persist=True)
 
     def read_render_error(self):

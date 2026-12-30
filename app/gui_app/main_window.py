@@ -292,6 +292,7 @@ class ShortsFactoryWindow(
         self.render_progress_ceiling = 100
         self.render_progress_stage_estimate_seconds = 1.0
         self.render_progress_last_value = 0
+        self.render_said = ""
 
         self.music_path: Path | None = None
         self.music_volume = 18

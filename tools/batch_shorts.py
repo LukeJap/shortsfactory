@@ -45,6 +45,7 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from pipeline_paths import WORK_DIR  # noqa: E402
+from render_problems import left_out  # noqa: E402
 from render import timestamp_to_seconds  # noqa: E402  (needs APP_DIR on sys.path first)
 from visual_emphasis import write_render_settings  # noqa: E402
 from editor_asset_plan import (  # noqa: E402
@@ -428,9 +429,16 @@ def stream_subprocess(cmd: list[str], log_path: Path) -> int:
         return process.returncode
 
 
+def read_log(log_path: Path) -> str:
+    try:
+        return log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def last_lines(log_path: Path, count: int = 4) -> list[str]:
     """What a failed step said at the end, which is where the reason is."""
-    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = read_log(log_path).splitlines()
     return [line.strip() for line in lines if line.strip()][-count:]
 
 
@@ -648,6 +656,9 @@ def render_one_clip(
     entry["metadata"] = str(dest_meta)
 
     log(f"  OK ({entry['render_seconds']:.0f}s) -> {dest_video.name}")
+    missing = left_out(read_log(clip_log_path))
+    if missing:
+        log(f"  Made without {missing}. {clip_log_path.name} says why.")
     return entry
 
 

@@ -45,6 +45,7 @@ Music goes on last (`music_overlay.py`).
 | The color look on the video | `app/base_video_polish.py`, and `app/preview_colors.py` for the preview |
 | The settings the "Make 10 finished Shorts" button uses | `profiles/signature.json`. It uses these, not the sliders in the window |
 | The narrator | `app/recap_media/orpheus_provider.py` |
+| What the app says when a step is left out of a video | `app/render_problems.py` |
 | Which AI model is used | `app/ollama_config.py` |
 
 ## The folders

@@ -298,5 +298,30 @@ def new_pids(before: set[int], after: set[int]) -> set[int]:
     return set(after) - set(before)
 
 
+def pids_mentioning(pids: set[int], folders: list[Path]) -> set[int]:
+    """The ones whose command names one of these folders. Another program may be
+    using FFmpeg at the same time (a screen recorder, say), and that one isn't ours."""
+    if not pids or not sys.platform.startswith("win"):
+        return set(pids)
+    wanted = " or ".join(f"ProcessId={pid}" for pid in sorted(pids))
+    result = subprocess.run(
+        [
+            "powershell", "-NoProfile", "-NonInteractive", "-Command",
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+            f"Get-CimInstance Win32_Process -Filter '{wanted}' | "
+            "ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }",
+        ],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    names = [str(folder).lower() for folder in folders]
+    found = set()
+    for line in result.stdout.splitlines():
+        pid, _, command = line.partition(" ")
+        if pid.isdigit() and any(name in command.lower() for name in names):
+            found.add(int(pid))
+    return found
+
+
 def kill_pids(pids: set[int]) -> int:
     return sum(1 for pid in sorted(pids) if kill_process_tree(pid))
