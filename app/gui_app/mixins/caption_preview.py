@@ -256,7 +256,10 @@ class CaptionPreviewMixin:
 
         now = position_ms / 1000
         energy = self.current_edit_energy()
-        for group in caption_groups(self._caption_words(position_ms)):
+        cut_out = [
+            (start / 1000, end / 1000) for start, end in getattr(self, "manual_cut_segments", set())
+        ]
+        for group in caption_groups(self._caption_words(position_ms), cut_out):
             if not float(group[0]["start"]) <= now < float(group[-1]["end"]):
                 continue
             spoken = max(i for i, word in enumerate(group) if i == 0 or float(word["start"]) <= now)

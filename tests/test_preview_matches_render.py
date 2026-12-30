@@ -48,6 +48,26 @@ def test_words_are_grouped_two_two_three_like_the_render_always_did():
     assert sizes == expected
 
 
+def _spoken(*timed):
+    return [{"word": word, "start": start, "end": end} for word, start, end in timed]
+
+
+def _texts(groups):
+    return [" ".join(word["word"] for word in group) for group in groups]
+
+
+def test_a_caption_ends_at_a_long_pause_instead_of_giving_away_the_next_word():
+    words = _spoken(("Oh,", 1.0, 1.2), ("right.", 1.2, 1.5), ("Free", 1.6, 1.8), ("Hot", 9.1, 9.4), ("sauce?", 9.4, 9.9))
+    assert _texts(caption_groups(words)) == ["Oh, right.", "Free", "Hot sauce?"]
+
+
+def test_a_pause_that_is_cut_out_does_not_split_the_preview_caption():
+    # The export closes the gap, so both must show these two words together.
+    words = _spoken(("hot", 1.0, 1.4), ("sauce", 8.4, 8.8))
+    assert _texts(caption_groups(words, [(1.5, 8.3)])) == ["hot sauce"]
+    assert _texts(caption_groups(words)) == ["hot", "sauce"]
+
+
 def test_the_monitor_shows_the_current_words_not_the_whole_sentence():
     monitor = _Monitor(_words("they give away free samples of cake"))
     assert monitor.shown(100) == ["they", "give"]
