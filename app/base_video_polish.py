@@ -133,28 +133,31 @@ def polish_filter_values(
     preset: str | None,
     intensity: float = 1.0,
 ) -> dict[str, float]:
-    """Return the scaled contrast/saturation/brightness for a preset+intensity.
+    """Return a preset's color numbers scaled by intensity.
 
-    This is the exact grade math `polish_filters()` bakes into the render.
-    It's exposed separately so the GUI's lightweight per-frame monitor
-    preview -- which only approximates contrast/saturation/brightness, not
-    the full eq/colorbalance/unsharp chain -- can stay driven by the same
-    numbers the real render uses instead of drifting out of sync with it.
+    `polish_filters()` writes these into the export's FFmpeg filters, and the
+    live preview (preview_colors.py) uses the same ones.
     """
 
     key = normalize_polish_preset(preset)
     if key == "OFF":
-        return {"contrast": 1.0, "saturation": 1.0, "brightness": 0.0}
+        return {
+            "contrast": 1.0, "saturation": 1.0, "brightness": 0.0, "gamma": 1.0, "warmth": 0.0,
+        }
 
     strength = _coerce_intensity(intensity)
     if strength <= 0.0:
-        return {"contrast": 1.0, "saturation": 1.0, "brightness": 0.0}
+        return {
+            "contrast": 1.0, "saturation": 1.0, "brightness": 0.0, "gamma": 1.0, "warmth": 0.0,
+        }
 
     values = POLISH_PRESETS[key]
     return {
         "contrast": _scale_from_neutral(values.contrast, 1.0, strength, minimum=0.5, maximum=2.25),
         "saturation": _scale_from_neutral(values.saturation, 1.0, strength, minimum=0.0, maximum=3.0),
         "brightness": _scale_from_neutral(values.brightness, 0.0, strength, minimum=-0.25, maximum=0.25),
+        "gamma": _scale_from_neutral(values.gamma, 1.0, strength, minimum=0.5, maximum=1.5),
+        "warmth": _scale_from_neutral(values.warmth, 0.0, strength, minimum=-0.5, maximum=0.5),
     }
 
 
@@ -195,8 +198,8 @@ def polish_filters(
     contrast = grade["contrast"]
     saturation = grade["saturation"]
     brightness = grade["brightness"]
-    gamma = _scale_from_neutral(values.gamma, 1.0, strength, minimum=0.5, maximum=1.5)
-    warmth = _scale_from_neutral(values.warmth, 0.0, strength, minimum=-0.5, maximum=0.5)
+    gamma = grade["gamma"]
+    warmth = grade["warmth"]
     luma_amount = min(1.5, values.luma_amount * strength)
     chroma_amount = min(0.75, values.chroma_amount * strength)
 

@@ -99,7 +99,6 @@ class ProgramMonitorComposition(QWidget):
         self._filter_preview_enabled = False
         self._filter_preview_energy = "PUNCHY"
         self._filter_preview_intensity = 1.0
-        self._filter_preview_color_adjustments = (1.0, 1.0, 0.0)
         # The caption-free Recap editor base is rendered with the production
         # base grade already applied. Re-applying the interactive grade to
         # every decoded frame is both inaccurate and needlessly expensive.
@@ -222,7 +221,6 @@ class ProgramMonitorComposition(QWidget):
             self._filter_preview_intensity = max(0.0, min(2.0, float(intensity)))
         except (TypeError, ValueError):
             self._filter_preview_intensity = 1.0
-        self._filter_preview_color_adjustments = self._filter_preview_values()
         self._filter_refresh_timer.start()
 
     def set_source_base_polish_baked(self, baked: bool):
@@ -235,28 +233,6 @@ class ProgramMonitorComposition(QWidget):
         self._filter_refresh_timer.stop()
         self._refresh_filter_preview()
 
-    def _filter_preview_values(self) -> tuple[float, float, float]:
-        if not self._filter_preview_enabled or self._filter_preview_intensity <= 0.0:
-            return (1.0, 1.0, 0.0)
-        try:
-            from base_video_polish import PRODUCTION_POLISH_PRESET, polish_filter_values
-
-            # Mirrors render.py's actual base grade (base_video_polish's
-            # fixed production preset, scaled by Filter Intensity) rather
-            # than visual_fx's edit-energy grade, which Standard Mode no
-            # longer exposes and which the real render no longer applies.
-            values = polish_filter_values(
-                PRODUCTION_POLISH_PRESET,
-                self._filter_preview_intensity,
-            )
-            return (
-                float(values["contrast"]),
-                float(values["saturation"]),
-                float(values["brightness"]),
-            )
-        except Exception:
-            return (1.0, 1.0, 0.0)
-
     def _refresh_filter_preview(self):
         """Coalesce slider changes into one monitor refresh."""
 
@@ -265,7 +241,7 @@ class ProgramMonitorComposition(QWidget):
         self._update_foreground_pixmap(active_picture)
 
     def _filtered_preview_pixmap(self, pixmap: QPixmap) -> QPixmap:
-        """Apply the inexpensive playback-safe portion of the shared grade."""
+        """The export's colors; everything but its sharpening."""
 
         if (
             pixmap.isNull()
@@ -276,8 +252,8 @@ class ProgramMonitorComposition(QWidget):
             return pixmap
 
         try:
-            import cv2
             import numpy as np
+            from preview_colors import grade
 
             image = pixmap.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
             width = image.width()
@@ -288,16 +264,7 @@ class ProgramMonitorComposition(QWidget):
             pixels = np.frombuffer(image.bits(), dtype=np.uint8).reshape(
                 height, image.bytesPerLine()
             )[:, : width * 4].reshape(height, width, 4)
-            # Contrast, brightness and saturation as one matrix per pixel. This
-            # runs on every frame while playing, so it has to be quick.
-            contrast, saturation, brightness = self._filter_preview_color_adjustments
-            luma = (1.0 - saturation) * np.array([0.2126, 0.7152, 0.0722])
-            mix = (np.tile(luma, (3, 1)) + saturation * np.eye(3)) * contrast
-            shift = (0.5 - 0.5 * contrast + brightness) * 255.0
-            grade = np.eye(4, 5)
-            grade[:3, :3] = mix
-            grade[:3, 4] = shift
-            pixels = cv2.transform(pixels, grade)
+            pixels = grade(pixels, self._filter_preview_intensity)
             return QPixmap.fromImage(
                 QImage(
                     pixels.data,

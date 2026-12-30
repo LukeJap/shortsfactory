@@ -35,7 +35,7 @@ def build(win) -> QWidget:
          win.auto_cut_aggression_label),
         ("Movement", "Zooms and shakes on big moments. 0 is off", win.visual_fx_strength_slider,
          win.visual_fx_strength_label),
-        ("Color", "Richer color and darker edges. 0 is off", win.fx_intensity_slider,
+        ("Color", "Richer, warmer color. 0 is off", win.fx_intensity_slider,
          win.fx_intensity_label),
     ):
         body.addWidget(setting(name, note, slider, value))
