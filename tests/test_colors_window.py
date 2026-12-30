@@ -14,7 +14,6 @@ from gui_app.main_window import ShortsFactoryWindow
 from gui_app.panels import colors
 from gui_app.panels.clips import ClipCard
 from gui_app.settings_keys import COLORS
-from gui_app.style import stylesheet
 
 ODD = "#12AB9E"
 NAMES = [name for _title, parts in colors.GROUPS for name, _words in parts]
