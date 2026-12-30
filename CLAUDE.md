@@ -12,10 +12,11 @@ cd C:\Users\lukej\Desktop\ShortsFactory
 .\.venv\Scripts\python.exe -m pytest tests/test_analyze.py -x -q
 ```
 
-External services the app expects:
+Ollama (llama3.1:8b, clip ranking + analysis) is started by the app when a step
+needs it and stopped when the window closes, unless it was already running
+(`app/ollama_server.py`). The Recap narrator still has to be started by hand:
 
 ```powershell
-ollama serve                                   # llama3.1:8b, clip ranking + analysis
 cd Orpheus-FastAPI; .\venv\Scripts\python.exe -u app.py   # TTS, http://localhost:5005
 ```
 
@@ -23,7 +24,7 @@ Use the Orpheus venv for Orpheus, the project `.venv` for everything else.
 
 ## Branch / commit rules
 
-- Work on `V3_dev`.
+- Work on `tighten-1.0`.
 - `output/`, `input/`, `Orpheus-FastAPI/` and recovery files are gitignored.
 - Never `git add .` — generated emoji PNGs under `assets/emoji/` and scratch
   recovery files have repeatedly shown up untracked. Stage explicit paths.
@@ -31,29 +32,12 @@ Use the Orpheus venv for Orpheus, the project `.venv` for everything else.
 
 ## Layout
 
-```
-app/analyze.py                  clip discovery + Ollama ranking (Find Best Clips)
-app/render.py                   final render
-app/visual_fx.py                shared FX engine
-app/sfx_engine.py               SFX planning
-app/emoji_planner.py            emoji planning
-app/emoji_overlay.py            emoji compositing
-app/music_overlay.py            music mix
-app/standard_audio_pitch.py     standard-mode pitch
-app/standard_video_speed.py     standard-mode speed
-app/recap_intelligence/         Track A: identity, research, story map, script
-app/recap_media/                Track B: TTS, sequence, captions, mix, render
-app/gui_app/main_window.py      main window
-app/gui_app/mixins/             feature mixins (recap, editor_assets, playback,
-                                music, transcript, ai_clip_hunter, emoji_preview…)
-app/gui_app/timeline_widget.py  timeline
-app/gui_app/theme.py            every colour (light and dark) and the font
-app/gui_app/style.py            the stylesheet, built from theme.py
-app/gui_app/panels/             what the window is made of, one file per area
-                                (layout.py puts them together, common.py has
-                                the shared buttons, sliders and switches)
-tests/                          ~60 test modules, all pure-python/headless
-```
+`docs/MAP.md` is the tour: the render steps in order, "to change X, look in Y" and
+a word list. Every main folder has a short `README.md`. When a file is added,
+moved or removed, update the map or README that names it.
+
+`app/*.py` steps run as separate programs, started by path from `render.py`, the
+mixins and each other. Moving one means changing every path that names it.
 
 ## Look of the window
 

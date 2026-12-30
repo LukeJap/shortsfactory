@@ -25,9 +25,9 @@ settings) are authoritative and survive regeneration.
 - **Python 3.12**
 - **[FFmpeg](https://ffmpeg.org/)**, built with `libass` — required for
   captions and effectively all video/audio processing.
-- **[Ollama](https://ollama.com)** running locally (`ollama serve`), with
-  the `llama3.1:8b` model pulled — used for clip ranking and recap
-  analysis. No cloud AI calls are made.
+- **[Ollama](https://ollama.com)**, with the `llama3.1:8b` model pulled — used
+  for clip ranking and recap analysis. The app starts it when it's needed. No
+  cloud AI calls are made.
 - **[Orpheus-FastAPI](Orpheus-FastAPI/)** running locally on
   `http://localhost:5005` — used for recap narration TTS. Uses its own
   virtualenv, separate from the project's.
@@ -48,8 +48,7 @@ instructions.
 ## Running
 
 ```powershell
-ollama serve
-cd Orpheus-FastAPI; .\venv\Scripts\python.exe -u app.py   # separate terminal
+cd Orpheus-FastAPI; .\venv\Scripts\python.exe -u app.py   # separate terminal, only for Recaps
 cd C:\Users\lukej\Desktop\ShortsFactory
 .\.venv\Scripts\python.exe -m app.gui
 ```
@@ -82,23 +81,9 @@ A few optional environment variables, all with sensible defaults if unset:
 
 ## Project layout
 
-See `CLAUDE.md` for the current, maintained layout map, product rules,
-and hard-won scoring-pipeline lessons — it's the source of truth for
-agents and humans working in this repo.
-
-- `app/gui.py` — desktop app entry point (thin launcher; the real app is
-  in `app/gui_app/`)
-- `app/gui_app/` — the PySide6 UI: main window, the custom timeline
-  widget, the visual style sheet, and one `mixins/` file per feature area
-- `app/*.py` — the render pipeline itself (clip discovery, transcription,
-  captions, motion, color grading, emoji, SFX, final render)
-- `app/recap_intelligence/`, `app/recap_media/` — the AI Recap pipeline
-  (identity/research/story map/script, then TTS/sequence/captions/render)
-- `tests/` — the automated test suite (`pytest`)
-- `docs/briefs/` — design briefs recording why specific implementation
-  choices were made
-- `docs/history/` — superseded project-status docs, kept for reference
-- `output/` — everything a render produces (gitignored)
+[docs/MAP.md](docs/MAP.md) is a one-page tour: how a Short gets made, where to look
+to change something, and what the words mean. Each main folder has its own short
+README. `CLAUDE.md` holds the product rules.
 
 ## Non-negotiable product rules
 
