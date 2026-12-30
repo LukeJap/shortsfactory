@@ -119,7 +119,7 @@ def load_voiceover_content_hashes(
     }
 
 
-def _content_hash(text: str, voice: str, speed: float) -> str:
+def narration_content_hash(text: str, voice: str, speed: float) -> str:
 
     payload = json.dumps(
         {"text": text, "voice": voice, "speed": speed},
@@ -198,7 +198,7 @@ def synthesize_segment(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     wav_path = wav_path_for_segment(segment_id, output_dir)
-    content_hash = _content_hash(text, voice, speed)
+    content_hash = narration_content_hash(text, voice, speed)
 
     manifest = _load_manifest(manifest_path)
     entry = manifest.get(segment_id)

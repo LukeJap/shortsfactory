@@ -12,7 +12,7 @@ import json
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QSize, QTimer, QUrl
+from PySide6.QtCore import QProcess, QSize, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
@@ -262,9 +262,14 @@ class EditorAssetsMixin:
             self,
             "timeline",
         ):
-            self.timeline.set_asset_clips(
-                self.visible_editor_asset_clips()
-            )
+            clips = self.visible_editor_asset_clips()
+            self.timeline.set_asset_clips(clips)
+            if hasattr(self, "sfx_preview"):
+                rate = self.player.playbackRate()
+                for clip in clips:
+                    path = Path(str(clip.get("asset_path") or ""))
+                    if str(clip.get("kind")).upper() == "SFX" and path.is_file():
+                        self.sfx_preview.prepare(path, rate)
 
             selected_asset_id = (
                 getattr(self, "selected_timeline_item_id", None)
@@ -1363,6 +1368,7 @@ class EditorAssetsMixin:
     def play_sfx_preview_clip(
         self,
         clip: dict,
+        late_ms: int = 0,
     ):
 
         if clip.get(
@@ -1383,30 +1389,6 @@ class EditorAssetsMixin:
         if not asset_path.exists():
             return
 
-        self.sfx_preview_audio.setVolume(
-            max(
-                0.0,
-                min(
-                    1.0,
-                    sfx_linear_gain_for_clip(clip)
-                    * max(
-                        0.0,
-                        min(
-                            1.0,
-                            self.preview_volume / 100,
-                        ),
-                    ),
-                ),
-            )
-        )
-        self.sfx_preview_player.stop()
-        self.sfx_preview_player.setSource(
-            QUrl.fromLocalFile(
-                str(
-                    asset_path
-                )
-            )
-        )
         try:
             trim_in_ms = int(
                 round(
@@ -1425,14 +1407,6 @@ class EditorAssetsMixin:
             ValueError,
         ):
             trim_in_ms = 0
-        self.sfx_preview_player.setPosition(
-            max(
-                0,
-                trim_in_ms,
-            )
-        )
-        self.sfx_preview_player.play()
-
         try:
             duration_ms = int(
                 round(
@@ -1451,12 +1425,14 @@ class EditorAssetsMixin:
             ValueError,
         ):
             duration_ms = 250
-        QTimer.singleShot(
-            max(
-                90,
-                duration_ms,
-            ),
-            self.sfx_preview_player.stop,
+        # Entering partway through a sound starts it partway through as well.
+        self.sfx_preview.set_master_volume(self.preview_volume / 100)
+        self.sfx_preview.play(
+            asset_path,
+            gain=sfx_linear_gain_for_clip(clip),
+            trim_in_ms=max(0, trim_in_ms) + late_ms,
+            duration_ms=max(60, duration_ms - late_ms),
+            rate=self.player.playbackRate() if self.player.isPlaying() else 1.0,
         )
 
 
@@ -1482,7 +1458,16 @@ class EditorAssetsMixin:
             != QMediaPlayer.PlaybackState.PlayingState
         ):
             self.sfx_preview_triggered.clear()
+            self.sfx_preview_last_position = -1
             return
+
+        # Position reports are far enough apart to step right over a short
+        # effect, so also catch every start passed since the last report.
+        previous, self.sfx_preview_last_position = (
+            self.sfx_preview_last_position,
+            int(position_ms),
+        )
+        playing_on = 0 <= previous < int(position_ms) <= previous + 1000
 
         active_ids = set()
         for clip in clips_of_kind(
@@ -1542,7 +1527,8 @@ class EditorAssetsMixin:
             ):
                 continue
 
-            if start_ms <= int(position_ms) <= end_ms:
+            passed = playing_on and previous < start_ms <= int(position_ms)
+            if passed or start_ms <= int(position_ms) <= end_ms:
                 active_ids.add(
                     clip_id
                 )
@@ -1552,7 +1538,8 @@ class EditorAssetsMixin:
                         f"asset_exists={Path(str(clip.get('asset_path', '') or '')).exists()}"
                     )
                     self.play_sfx_preview_clip(
-                        clip
+                        clip,
+                        late_ms=0 if playing_on else int(position_ms) - start_ms,
                     )
                     self.sfx_preview_triggered.add(
                         clip_id

@@ -408,6 +408,7 @@ class PlaybackMixin:
 
             self.play_request_counter += 1
             self.player.pause()
+            self.sfx_preview.stop()
             self.stop_standard_pitch_preview()
             self.update_native_preview_audio_mute()
             audio_debug.dump(self, "after Pause")
@@ -680,6 +681,8 @@ class PlaybackMixin:
             return
         self._last_actual_seek_time = now
         self._apply_player_seek(position)
+        if is_scrubbing and self.video_path and not self.player.isPlaying():
+            self.scrub_audio.play_at(self.video_path, position, self.preview_volume / 100)
         audio_debug.dump(self, f"after seek_video({position})")
 
     def _apply_player_seek(
@@ -776,6 +779,7 @@ class PlaybackMixin:
 
     def seek_to_slider_position(self):
 
+        self.scrub_audio.release()
         self.seek_video(
             self.timeline.value()
         )
@@ -1277,14 +1281,8 @@ class PlaybackMixin:
         preview = getattr(self, "standard_pitch_preview", None)
         if preview is not None:
             preview.set_volume(self.preview_volume / 100)
-        if hasattr(
-            self,
-            "sfx_preview_audio",
-        ):
-            self.sfx_preview_audio.setVolume(
-                self.preview_volume
-                / 100
-            )
+        if hasattr(self, "sfx_preview"):
+            self.sfx_preview.set_master_volume(self.preview_volume / 100)
         if hasattr(self, "update_music_preview_volume"):
             self.update_music_preview_volume()
 

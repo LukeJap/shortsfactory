@@ -91,7 +91,6 @@ class ReliabilityMixin:
             return
         for player, attribute in (
             (self.player, "audio_output"),
-            (self.sfx_preview_player, "sfx_preview_audio"),
             (self.music_preview_player, "music_preview_audio"),
         ):
             old = getattr(self, attribute)
@@ -103,6 +102,8 @@ class ReliabilityMixin:
             player.setAudioOutput(new)
             setattr(self, attribute, new)
             old.deleteLater()
+        self.sfx_preview.stop()  # reopens on the new device by itself
+        self.scrub_audio.release()
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self.stop_standard_pitch_preview()
             self.schedule_standard_pitch_preview_restart()

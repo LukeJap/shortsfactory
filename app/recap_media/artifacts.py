@@ -64,6 +64,10 @@ class RecapArtifactContext:
         return self.root / "final_recap.mp4"
 
     @property
+    def final_recap_metadata_path(self) -> Path:
+        return self.root / "final_recap.json"
+
+    @property
     def effects_plan_path(self) -> Path:
         return self.root / "effects_plan.json"
 

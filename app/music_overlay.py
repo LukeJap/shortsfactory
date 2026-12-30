@@ -239,67 +239,11 @@ def music_gain_at_time(volume: float, events: list[dict], time_seconds: float) -
     return gain
 
 
-def main() -> int:
+def mix_music(video: Path, music: Path, volume: float, duck_events: list[dict]) -> None:
+    """Mix looping music under a finished video, replacing the file only once
+    the new one is complete."""
 
-    args = parse_args()
-
-    video = Path(args.video).resolve()
-    music = Path(args.music).resolve()
-
-    if not video.exists():
-
-        print(
-            f"ERROR: Video not found: {video}"
-        )
-
-        return 1
-
-    if not music.exists():
-
-        print(
-            f"ERROR: Music file not found: {music}"
-        )
-
-        return 1
-
-    volume = max(
-        0.0,
-        min(
-            1.0,
-            float(args.volume),
-        ),
-    )
-
-    temp_output = video.with_name(
-        f"{video.stem}_music_tmp{video.suffix}"
-    )
-
-    if temp_output.exists():
-
-        temp_output.unlink()
-
-    print(
-        "ShortsFactory music mixer starting..."
-    )
-
-    print(
-        f"Video: {video}"
-    )
-
-    print(
-        f"Music: {music}"
-    )
-
-    print(
-        f"Background music gain: {volume:.2f}"
-    )
-
-    duck_events = sfx_events_for_ducking()
-
-    if duck_events:
-        print(
-            f"Music ducking around {len(duck_events)} SFX event(s)."
-        )
+    temp_output = video.with_name(f"{video.stem}_music_tmp{video.suffix}")
 
     # The source dialogue stays at full volume.
     # Music repeats if necessary and is mixed quietly underneath it.
@@ -361,10 +305,69 @@ def main() -> int:
     ]
 
     try:
+        run(command)
+        os.replace(temp_output, video)
+    finally:
+        temp_output.unlink(missing_ok=True)
 
-        run(
-            command
+
+def main() -> int:
+
+    args = parse_args()
+
+    video = Path(args.video).resolve()
+    music = Path(args.music).resolve()
+
+    if not video.exists():
+
+        print(
+            f"ERROR: Video not found: {video}"
         )
+
+        return 1
+
+    if not music.exists():
+
+        print(
+            f"ERROR: Music file not found: {music}"
+        )
+
+        return 1
+
+    volume = max(
+        0.0,
+        min(
+            1.0,
+            float(args.volume),
+        ),
+    )
+
+    print(
+        "ShortsFactory music mixer starting..."
+    )
+
+    print(
+        f"Video: {video}"
+    )
+
+    print(
+        f"Music: {music}"
+    )
+
+    print(
+        f"Background music gain: {volume:.2f}"
+    )
+
+    duck_events = sfx_events_for_ducking()
+
+    if duck_events:
+        print(
+            f"Music ducking around {len(duck_events)} SFX event(s)."
+        )
+
+    try:
+
+        mix_music(video, music, volume, duck_events)
 
     except subprocess.CalledProcessError as exc:
 
@@ -372,16 +375,7 @@ def main() -> int:
             f"ERROR: FFmpeg music mix failed with exit code {exc.returncode}"
         )
 
-        if temp_output.exists():
-
-            temp_output.unlink()
-
         return exc.returncode or 1
-
-    os.replace(
-        temp_output,
-        video,
-    )
 
     print("")
     print(

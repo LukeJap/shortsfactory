@@ -39,7 +39,7 @@ def dump(window, label: str) -> None:
     log(f"=== {label}: players={len(players)} outputs={len(outputs)} sinks={len(sinks)}")
     names = {
         id(getattr(window, attr, None)): attr
-        for attr in ("player", "sfx_preview_player", "music_preview_player")
+        for attr in ("player", "music_preview_player")
     }
     for player in players:
         try:

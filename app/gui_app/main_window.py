@@ -90,6 +90,8 @@ from .settings_keys import (
     VISUAL_FX_STRENGTH,
 )
 from . import diagnostics
+from .scrub_audio import ScrubAudio
+from .sfx_preview import SfxPreview
 from .style import STYLESHEET
 from .timeline_widget import SuggestionSlider
 from .standard_pitch_preview import StandardPitchPreview
@@ -282,6 +284,7 @@ class ShortsFactoryWindow(
         self.selected_timeline_item_kind: str | None = None
         self.selected_timeline_item_id: str | None = None
         self.sfx_preview_triggered: set[str] = set()
+        self.sfx_preview_last_position = -1
 
         # Pre-render subject-aware 9:16 framing stage.
         self.reframe_process = QProcess(self)
@@ -722,11 +725,8 @@ class ShortsFactoryWindow(
             self.playback_error_occurred
         )
 
-        self.sfx_preview_audio = QAudioOutput()
-        self.sfx_preview_player = QMediaPlayer()
-        self.sfx_preview_player.setAudioOutput(
-            self.sfx_preview_audio
-        )
+        self.sfx_preview = SfxPreview(self)
+        self.scrub_audio = ScrubAudio(self)
 
         self.music_preview_audio = QAudioOutput()
         self.music_preview_player = QMediaPlayer()
@@ -1133,6 +1133,11 @@ class ShortsFactoryWindow(
         self.recap_status_label.setObjectName("RecapStatus")
         self.recap_status_label.setWordWrap(True)
         recap_layout.addWidget(self.recap_status_label)
+        self.recap_outdated_label = QLabel("")
+        self.recap_outdated_label.setObjectName("RecapOutdated")
+        self.recap_outdated_label.setWordWrap(True)
+        self.recap_outdated_label.hide()
+        recap_layout.addWidget(self.recap_outdated_label)
 
         recap_duration_row = QVBoxLayout()
         recap_duration_row.setSpacing(8)
@@ -3108,6 +3113,8 @@ class ShortsFactoryWindow(
 
         self.shutdown_batch_clips()
         self.save_project_now()
+        self.scrub_audio.shutdown()
+        self.sfx_preview.shutdown()
         self.save_layout_settings()
         super().closeEvent(
             event

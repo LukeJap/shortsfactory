@@ -124,6 +124,8 @@ class MusicMixin:
         if preview is None:
             return
         preview.stop()
+        # Qt locks up if a player still loading one file is handed another.
+        preview.setSource(QUrl())
         preview.setSource(
             QUrl.fromLocalFile(str(music_path)) if music_path is not None else QUrl()
         )

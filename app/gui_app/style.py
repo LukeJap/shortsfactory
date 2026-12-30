@@ -274,6 +274,16 @@ STYLESHEET =            """
                 font-weight: 800;
             }
 
+            QLabel#RecapOutdated {
+                color: #ffd166;
+                background: #1d1808;
+                border: 1px solid #6b5518;
+                border-radius: 4px;
+                padding: 7px 9px;
+                font-size: 11px;
+                font-weight: 700;
+            }
+
             QComboBox#CompactCombo:disabled,
             QLineEdit#CompactLineEdit:disabled,
             QSpinBox#CompactSpinBox:disabled {

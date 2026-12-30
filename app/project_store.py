@@ -20,6 +20,7 @@ from transcript_corrections_store import episode_key
 
 PROJECTS_DIR = WORK_DIR / "projects"
 SESSION_PATH = WORK_DIR / "session.json"
+RECAP_ONLY_KINDS = {"VOICEOVER", "RECAP_VISUAL_FX", "RECAP_MOTION"}
 SELECTION_TOLERANCE_SECONDS = 0.12
 
 
@@ -53,8 +54,16 @@ def save_project(project: dict[str, Any], directory: Path | None = None) -> None
 
 def store_clip_plan(project: dict[str, Any], plan: dict[str, Any]) -> None:
     edit_id = str(plan.get("edit_id") or "")
-    if edit_id:
-        project.setdefault("clips", {})[edit_id] = copy.deepcopy(plan)
+    if not edit_id:
+        return
+    kept = copy.deepcopy(plan)
+    # Making a Recap borrows the same timeline; its pieces belong to the Recap.
+    kept["clips"] = [
+        clip
+        for clip in kept.get("clips") or []
+        if str(clip.get("kind", "")).upper() not in RECAP_ONLY_KINDS
+    ]
+    project.setdefault("clips", {})[edit_id] = kept
 
 
 def find_clip_plan(

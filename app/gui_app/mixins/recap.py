@@ -32,6 +32,7 @@ from __future__ import annotations
 import copy
 import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -73,7 +74,6 @@ from recap_media.caption_alignment import (
     build_segment_narration_captions,
     probable_dropped_words,
     write_narration_captions,
-    write_narration_captions_ass_file,
 )
 from recap_media.combined_captions import (
     build_combined_recap_caption_plan,
@@ -130,7 +130,15 @@ from recap_media.voiceover import (
     synthesize_segments,
     wav_path_for_segment,
 )
-from safe_io import write_text_atomic
+from recap_media.freshness import (
+    content_hash,
+    final_recap_record,
+    narration_segments,
+    outdated_recap_steps,
+    sequence_inputs_hash,
+)
+from music_overlay import mix_music
+from safe_io import read_json_recovering, write_json_atomic, write_text_atomic
 
 
 RECAP_EDITOR_BASE_SCHEMA_VERSION = 3
@@ -160,7 +168,7 @@ from ..settings_keys import (
 )
 from .. import audio_debug
 from ..constants import ROOT
-from ..helpers import show_message
+from ..helpers import run_with_wait_box, show_message
 
 
 def recap_script_picker_start_directory(window) -> Path:
@@ -189,6 +197,25 @@ def _recap_source_filename(episode_identity: dict) -> str | None:
     if not isinstance(source_filename, str) or not source_filename.strip():
         return None
     return source_filename.strip()
+
+
+def build_recap_sequence(inputs: RecapInputs, narration_durations: dict) -> dict:
+    """The one way a recap timeline is assembled from its script and audio."""
+
+    source_video = _recap_source_filename(inputs.episode_identity)
+    sequence = assemble_sequence(
+        inputs.recap_script,
+        narration_durations,
+        verified_story_map=inputs.verified_story_map,
+        source_video=source_video,
+    )
+    sequence = interweave_original_dialogue(
+        sequence,
+        inputs.recap_script,
+        verified_story_map=inputs.verified_story_map,
+        source_video=source_video,
+    )
+    return {**sequence, "inputs_hash": sequence_inputs_hash(inputs)}
 
 
 class RecapMixin:
@@ -788,6 +815,42 @@ class RecapMixin:
             return None
         return context, sequence, effects_path, editor_plan_path
 
+    def _recap_work(self, waiting_text: str, function, *args, **kwargs):
+        """Run a long Recap step without freezing the window."""
+
+        return run_with_wait_box(self, waiting_text, lambda _say: function(*args, **kwargs))
+
+    def _record_final_recap(self, context, inputs, audio_settings: dict):
+        write_json_atomic(
+            context.final_recap_metadata_path,
+            final_recap_record(
+                self.recap_sequence,
+                load_voiceover_content_hashes(context.voiceover_manifest_path),
+                audio_settings,
+            ),
+        )
+        self.refresh_recap_outdated_notice()
+
+    def refresh_recap_outdated_notice(self):
+        """Say which Recap steps need redoing. A warning only, never a block."""
+
+        label = getattr(self, "recap_outdated_label", None)
+        if label is None:
+            return
+        warnings: list[str] = []
+        if getattr(self, "recap_script_valid", False):
+            try:
+                warnings = outdated_recap_steps(
+                    self._active_recap_artifact_context(),
+                    self._active_recap_inputs(),
+                    voice=self.recap_voice,
+                    audio_settings=self._recap_audio_settings(),
+                )
+            except (OSError, ValueError, KeyError, RecapInputError):
+                warnings = []
+        label.setText("\n".join(warnings))
+        label.setVisible(bool(warnings))
+
     def refresh_recap_editor_readiness(self) -> bool:
         """Enable opening only for a source-bound, compatible persisted Recap."""
 
@@ -798,6 +861,7 @@ class RecapMixin:
             self.recap_sequence = sequence
         if hasattr(self, "recap_open_editor_button"):
             self.recap_open_editor_button.setEnabled(ready is not None or bool(getattr(self, "recap_sequence", None)))
+        self.refresh_recap_outdated_notice()
         return ready is not None
 
     def _editor_base_voiceover_clips(
@@ -887,6 +951,43 @@ class RecapMixin:
             # Open in Editor will still bind the canonical path normally.
             pass
 
+    @staticmethod
+    def _recap_editor_base_record(
+        context: RecapArtifactContext, inputs: RecapInputs, sequence: dict, audio_settings: dict
+    ) -> dict:
+        """Everything the caption-free base is made from."""
+
+        hashes = load_voiceover_content_hashes(context.voiceover_manifest_path)
+        return {
+            "schema_version": RECAP_EDITOR_BASE_SCHEMA_VERSION,
+            "kind": "ai_recap_clean_editor_base",
+            "time_basis": "recap_final_timeline",
+            "editable_overlays_baked": False,
+            "recap_audio_settings": audio_settings,
+            "narration_content_hashes": {
+                str(segment["segment_id"]): hashes.get(str(segment["segment_id"]), "")
+                for segment in narration_segments(inputs.recap_script)
+            },
+            "sequence_hash": content_hash(sequence),
+        }
+
+    @staticmethod
+    def _recap_editor_base_is_current(context: RecapArtifactContext, record: dict) -> bool:
+        base = context.editor_base_recap_path
+        if not base.is_file() or base.stat().st_size <= 0:
+            return False
+        saved = read_json_recovering(context.editor_base_metadata_path)
+        if "sequence_hash" not in saved:
+            # Written before the sequence was recorded: only the dates can say.
+            sequence_path = context.recap_sequence_path
+            if (
+                sequence_path.is_file()
+                and sequence_path.stat().st_mtime > base.stat().st_mtime
+            ):
+                return False
+            record = {key: value for key, value in record.items() if key != "sequence_hash"}
+        return saved == record
+
     def _ensure_recap_editor_base(
         self,
         context: RecapArtifactContext,
@@ -915,34 +1016,13 @@ class RecapMixin:
         # nothing in recap_audio_settings changed. Without this, editing the
         # script and regenerating narration leaves the editor playing the
         # old narration baked into the old base render.
+        #
+        # And on the sequence itself, so changed source moments rebuild it too.
         audio_settings = self._recap_audio_settings()
         inputs = self._active_recap_inputs()
-        expected_ids = {
-            str(segment.get("segment_id", ""))
-            for segment in inputs.recap_script.get("segments", [])
-            if isinstance(segment, dict)
-            and segment.get("block_type") != "source_moment"
-            and segment.get("presentation_hint") != "visual_only"
-        }
-        content_hashes = load_voiceover_content_hashes(context.voiceover_manifest_path)
-        narration_content_hashes = {
-            segment_id: content_hashes.get(segment_id, "") for segment_id in expected_ids
-        }
-        try:
-            metadata = json.loads(
-                context.editor_base_metadata_path.read_text(encoding="utf-8")
-            )
-            if (
-                context.editor_base_recap_path.is_file()
-                and context.editor_base_recap_path.stat().st_size > 0
-                and metadata.get("schema_version") == RECAP_EDITOR_BASE_SCHEMA_VERSION
-                and metadata.get("kind") == "ai_recap_clean_editor_base"
-                and metadata.get("recap_audio_settings") == audio_settings
-                and metadata.get("narration_content_hashes") == narration_content_hashes
-            ):
-                return context.editor_base_recap_path
-        except (OSError, json.JSONDecodeError, AttributeError):
-            pass
+        base_record = self._recap_editor_base_record(context, inputs, sequence, audio_settings)
+        if self._recap_editor_base_is_current(context, base_record):
+            return context.editor_base_recap_path
 
         try:
             portrait_plan = load_portrait_framing_plan(context.portrait_framing_plan_path)
@@ -975,7 +1055,9 @@ class RecapMixin:
             f"{context.editor_base_recap_path.stem}.rendering{context.editor_base_recap_path.suffix}"
         )
         self.append_recap_log("Creating caption-free Recap editor base...")
-        render_recap(
+        self._recap_work(
+            "Building the Recap for the editor. This can take a couple of minutes.",
+            render_recap,
             inputs.episode_identity,
             sequence,
             voiceover_clips,
@@ -1008,21 +1090,7 @@ class RecapMixin:
             context.editor_base_recap_path,
             prior_preview_state,
         )
-        write_text_atomic(
-            context.editor_base_metadata_path,
-            json.dumps(
-                {
-                    "schema_version": RECAP_EDITOR_BASE_SCHEMA_VERSION,
-                    "kind": "ai_recap_clean_editor_base",
-                    "time_basis": "recap_final_timeline",
-                    "editable_overlays_baked": False,
-                    "recap_audio_settings": audio_settings,
-                    "narration_content_hashes": narration_content_hashes,
-                },
-                indent=2,
-            )
-            + "\n",
-        )
+        write_json_atomic(context.editor_base_metadata_path, base_record)
         return context.editor_base_recap_path
 
     def refresh_recap_status(self):
@@ -1077,6 +1145,7 @@ class RecapMixin:
 
         self.recap_voice = str(value or DEFAULT_VOICE)
         self.settings.setValue(RECAP_VOICE, self.recap_voice)
+        self.refresh_recap_outdated_notice()
 
     def preview_recap_voice(self):
         """Audition the selected voice without generating or touching any
@@ -1121,12 +1190,8 @@ class RecapMixin:
             self.recap_voice_preview_button.setText("▶ Preview")
 
         self.append_recap_log(f"Playing {voice!r} voice preview.")
-        self.sfx_preview_audio.setVolume(
-            max(0.0, min(1.0, getattr(self, "preview_volume", 100) / 100))
-        )
-        self.sfx_preview_player.stop()
-        self.sfx_preview_player.setSource(QUrl.fromLocalFile(str(preview_path)))
-        self.sfx_preview_player.play()
+        self.sfx_preview.set_master_volume(self.preview_volume / 100)
+        self.sfx_preview.play(preview_path)
 
     def recap_target_duration_changed(self, value: int):
 
@@ -1143,6 +1208,7 @@ class RecapMixin:
         self.recap_speed = speed
         self.settings.setValue(RECAP_SPEED, speed)
         self._persist_recap_audio_settings()
+        self.refresh_recap_outdated_notice()
 
     def recap_narration_pitch_changed(self, value: float):
         low, high = NARRATION_PITCH_SEMITONES_RANGE
@@ -1165,6 +1231,7 @@ class RecapMixin:
         self.recap_narration_speed = max(0.8, min(1.2, speed))
         self.settings.setValue(RECAP_NARRATION_SPEED, self.recap_narration_speed)
         self._persist_recap_audio_settings()
+        self.refresh_recap_outdated_notice()
 
     def recap_source_pitch_changed(self, value: float):
         low, high = NARRATION_PITCH_SEMITONES_RANGE
@@ -1247,7 +1314,9 @@ class RecapMixin:
                 clip["id"]: wav_path_for_segment(clip["id"], context.voiceover_dir)
                 for clip in active_voiceover_clips
             }
-            captions = build_narration_captions(
+            captions = self._recap_work(
+                "Timing the narration captions.",
+                build_narration_captions,
                 inputs.recap_script["segments"],
                 wav_paths_by_segment=narration_wavs,
             )
@@ -1282,7 +1351,9 @@ class RecapMixin:
                 )
                 retry_text = tts_text_for_segment(segment)
                 self.append_recap_log(f"Narration {segment_id} retry text: {retry_text}")
-                retry = synthesize_segment(
+                retry = self._recap_work(
+                    f"Recording narration {segment_id} again.",
+                    synthesize_segment,
                     OrpheusProvider(),
                     segment_id,
                     retry_text,
@@ -1297,7 +1368,9 @@ class RecapMixin:
                         f"Narration {segment_id} completeness retry failed: {retry.error}"
                     )
 
-                retry_captions = build_segment_narration_captions(
+                retry_captions = self._recap_work(
+                    "Checking the new narration.",
+                    build_segment_narration_captions,
                     segment_id,
                     retry_text,
                     wav_path=retry.wav_path,
@@ -1314,18 +1387,7 @@ class RecapMixin:
                     for item in captions.get("segments", [])
                 ]
                 durations = load_voiceover_durations(context.voiceover_manifest_path)
-                self.recap_sequence = assemble_sequence(
-                    inputs.recap_script,
-                    durations,
-                    verified_story_map=inputs.verified_story_map,
-                    source_video=_recap_source_filename(inputs.episode_identity),
-                )
-                self.recap_sequence = interweave_original_dialogue(
-                    self.recap_sequence,
-                    inputs.recap_script,
-                    verified_story_map=inputs.verified_story_map,
-                    source_video=_recap_source_filename(inputs.episode_identity),
-                )
+                self.recap_sequence = build_recap_sequence(inputs, durations)
                 write_recap_sequence(self.recap_sequence, context.recap_sequence_path)
                 content_hashes = load_voiceover_content_hashes(context.voiceover_manifest_path)
                 new_clips = self._rebuild_voiceover_clips(
@@ -1412,25 +1474,13 @@ class RecapMixin:
             except RecapEffectsError:
                 recap_effects = {}
 
-            base_metadata = {
-                "schema_version": RECAP_EDITOR_BASE_SCHEMA_VERSION,
-                "kind": "ai_recap_clean_editor_base",
-                "time_basis": "recap_final_timeline",
-                "editable_overlays_baked": False,
-                "recap_audio_settings": audio_settings,
-            }
-            existing_base_metadata = {}
-            try:
-                existing_base_metadata = json.loads(
-                    context.editor_base_metadata_path.read_text(encoding="utf-8")
-                )
-            except (OSError, json.JSONDecodeError):
-                pass
-            if (
-                not context.editor_base_recap_path.exists()
-                or existing_base_metadata != base_metadata
-            ):
-                render_recap(
+            base_record = self._recap_editor_base_record(
+                context, inputs, self.recap_sequence, audio_settings
+            )
+            if not self._recap_editor_base_is_current(context, base_record):
+                self._recap_work(
+                    "Building the Recap for the editor. This can take a couple of minutes.",
+                    render_recap,
                     inputs.episode_identity,
                     self.recap_sequence,
                     voiceover_clips,
@@ -1445,7 +1495,7 @@ class RecapMixin:
                     narration_pitch_semitones=audio_settings["narration_pitch_semitones"],
                     source_pitch_semitones=audio_settings["source_pitch_semitones"],
                 )
-                write_text_atomic(context.editor_base_metadata_path, json.dumps(base_metadata, indent=2) + "\n")
+                write_json_atomic(context.editor_base_metadata_path, base_record)
 
             final_render_kwargs = {
                 "captions_ass_path": context.narration_captions_ass_path,
@@ -1458,7 +1508,9 @@ class RecapMixin:
             }
             if title_ass_path is not None:
                 final_render_kwargs["title_ass_path"] = title_ass_path
-            output_path = render_recap(
+            output_path = self._recap_work(
+                "Rendering the finished Recap. This can take a couple of minutes.",
+                render_recap,
                 inputs.episode_identity,
                 self.recap_sequence,
                 voiceover_clips,
@@ -1466,7 +1518,19 @@ class RecapMixin:
                 duck_plan,
                 **final_render_kwargs,
             )
-        except (RecapRenderError, RecapInputError, OSError, ValueError) as exc:
+            music_path = getattr(self, "music_path", None)
+            if music_path:
+                self.append_recap_log(f"Adding music: {Path(music_path).name}")
+                self._recap_work(
+                    "Adding music to the Recap.",
+                    mix_music,
+                    output_path,
+                    Path(music_path),
+                    float(getattr(self, "music_volume", 0)) / 100.0,
+                    recap_effects.get("sfx_events", []),
+                )
+            self._record_final_recap(context, inputs, audio_settings)
+        except (RecapRenderError, RecapInputError, OSError, ValueError, subprocess.SubprocessError) as exc:
             message = str(exc)
             self.append_recap_log(f"ERROR: Recap render failed: {message}")
             if isinstance(self, QWidget):
@@ -1491,19 +1555,9 @@ class RecapMixin:
             return False
 
         narration_durations = load_voiceover_durations(context.voiceover_manifest_path)
-        sequence = assemble_sequence(
-            inputs.recap_script,
-            narration_durations,
-            verified_story_map=inputs.verified_story_map,
-            source_video=_recap_source_filename(inputs.episode_identity),
-        )
-        sequence = interweave_original_dialogue(
-            sequence,
-            inputs.recap_script,
-            verified_story_map=inputs.verified_story_map,
-            source_video=_recap_source_filename(inputs.episode_identity),
-        )
+        sequence = build_recap_sequence(inputs, narration_durations)
         write_recap_sequence(sequence, context.recap_sequence_path)
+        self.refresh_recap_outdated_notice()
 
         self.recap_sequence = sequence
 
@@ -1755,6 +1809,9 @@ class RecapMixin:
         self.find_clips_button.setEnabled(self.video_path is not None)
         self.music_button.setEnabled(True)
         self.finish_render_progress(True)
+        self._record_final_recap(
+            context, self._active_recap_inputs(), self._recap_audio_settings()
+        )
         self.render_log.append("")
         self.render_log.append("AI RECAP EXPORT COMPLETE")
         self.render_log.append(f"Final Recap: {context.final_recap_path}")
@@ -1833,15 +1890,8 @@ class RecapMixin:
                 show_message(self, QMessageBox.Icon.Warning, "Create AI Recap", message)
             return False
 
-        narration_segments = [
-            segment
-            for segment in inputs.recap_script["segments"]
-            if not (
-                segment.get("block_type") == "source_moment"
-                or segment.get("presentation_hint") == "visual_only"
-            )
-        ]
-        if not narration_segments:
+        narration_segments_to_record = narration_segments(inputs.recap_script)
+        if not narration_segments_to_record:
             message = "The recap script has no narration blocks to synthesize."
             self.append_recap_log(f"ERROR: {message}")
             if isinstance(self, QWidget):
@@ -1867,37 +1917,43 @@ class RecapMixin:
         if hasattr(self, "generate_recap_sequence_button"):
             self.generate_recap_sequence_button.setEnabled(False)
         self.append_recap_log(
-            f"Generating narration for {len(narration_segments)} block(s)..."
+            f"Generating narration for {len(narration_segments_to_record)} block(s)..."
         )
         QCoreApplication.processEvents()
 
-        def report_segment_start(segment_id: str, index: int, total: int):
-            self.append_recap_log(f"Narration {index}/{total}: {segment_id} processing...")
-            QCoreApplication.processEvents()
-
-        def report_segment_complete(result, index: int, total: int):
+        def segment_message(result, index: int, total: int) -> str:
             if result.error:
-                message = f"ERROR: Narration {index}/{total}: {result.segment_id}: {result.error}"
-            elif result.cache_hit:
-                message = f"Narration {index}/{total}: {result.segment_id} cached, reusing."
-            else:
-                message = (
-                    f"Narration {index}/{total}: {result.segment_id} complete "
-                    f"({result.duration_seconds:.1f}s audio)."
-                )
-            self.append_recap_log(message)
-            QCoreApplication.processEvents()
+                return f"ERROR: Narration {index}/{total}: {result.segment_id}: {result.error}"
+            if result.cache_hit:
+                return f"Narration {index}/{total}: {result.segment_id} cached, reusing."
+            return (
+                f"Narration {index}/{total}: {result.segment_id} complete "
+                f"({result.duration_seconds:.1f}s audio)."
+            )
 
-        try:
-            results = synthesize_segments(
+        narration_speed = self._recap_audio_settings()["narration_speed"]
+        voice = self.recap_voice
+
+        def record_narration(say):
+            return synthesize_segments(
                 provider,
                 inputs.recap_script["segments"],
-                voice=self.recap_voice,
-                speed=self._recap_audio_settings()["narration_speed"],
+                voice=voice,
+                speed=narration_speed,
                 output_dir=context.voiceover_dir,
                 manifest_path=context.voiceover_manifest_path,
-                on_segment_start=report_segment_start,
-                on_segment_complete=report_segment_complete,
+                on_segment_start=lambda segment_id, index, total: say(
+                    f"Narration {index}/{total}: {segment_id} processing..."
+                ),
+                on_segment_complete=lambda *args: say(segment_message(*args)),
+            )
+
+        try:
+            results = run_with_wait_box(
+                self,
+                f"Recording {len(narration_segments_to_record)} narration block(s).",
+                record_narration,
+                self.append_recap_log,
             )
         except Exception as exc:
             message = f"Voiceover synthesis failed: {exc}"
@@ -1921,19 +1977,9 @@ class RecapMixin:
         # Reassemble from the measured WAV durations before creating editor
         # clips. Insert windows are additive, so every following VO starts
         # after the source-audio moments already placed in the sequence.
-        sequence = assemble_sequence(
-            inputs.recap_script,
-            durations,
-            verified_story_map=inputs.verified_story_map,
-            source_video=_recap_source_filename(inputs.episode_identity),
-        )
-        sequence = interweave_original_dialogue(
-            sequence,
-            inputs.recap_script,
-            verified_story_map=inputs.verified_story_map,
-            source_video=_recap_source_filename(inputs.episode_identity),
-        )
+        sequence = build_recap_sequence(inputs, durations)
         write_recap_sequence(sequence, context.recap_sequence_path)
+        self.refresh_recap_outdated_notice()
         self.recap_sequence = sequence
 
         content_hashes = load_voiceover_content_hashes(context.voiceover_manifest_path)
@@ -2101,7 +2147,9 @@ class RecapMixin:
         QCoreApplication.processEvents()
 
         provider = OrpheusProvider()
-        result = synthesize_segment(
+        result = self._recap_work(
+            f"Recording narration {clip['id']} again.",
+            synthesize_segment,
             provider,
             clip["id"],
             tts_text_for_segment(segment),

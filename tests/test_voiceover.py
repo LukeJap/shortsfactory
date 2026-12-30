@@ -4,7 +4,7 @@ import json
 
 from recap_media.orpheus_provider import DEFAULT_VOICE, OrpheusError
 from recap_media.voiceover import (
-    _content_hash,
+    narration_content_hash,
     load_voiceover_durations,
     synthesize_segment,
     synthesize_segments,
@@ -332,7 +332,7 @@ def test_synthesize_segments_content_hash_unchanged_without_explicit_tts_text(tm
         json.dumps(
             {
                 segment_id: {
-                    "content_hash": _content_hash(text, DEFAULT_VOICE, 1.0),
+                    "content_hash": narration_content_hash(text, DEFAULT_VOICE, 1.0),
                     "voice": DEFAULT_VOICE,
                     "speed": 1.0,
                     "duration_seconds": 0.25,

@@ -816,7 +816,6 @@ def test_final_render_failure_is_logged_without_touching_cached_voiceover(monkey
     monkeypatch.setattr(recap_module, "write_portrait_framing_plan", lambda *args: None)
     monkeypatch.setattr(recap_module, "build_narration_captions", lambda *args, **kwargs: {"segments": []})
     monkeypatch.setattr(recap_module, "write_narration_captions", lambda *args: None)
-    monkeypatch.setattr(recap_module, "write_narration_captions_ass_file", lambda *args: None)
     monkeypatch.setattr(recap_module, "build_duck_plan", lambda sequence, **_kwargs: {"narration_keyframes": []})
     monkeypatch.setattr(recap_module, "write_duck_plan", lambda *args: None)
     monkeypatch.setattr(

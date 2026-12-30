@@ -8,9 +8,19 @@ popups go through it so long text always wraps instead of clipping.
 
 from __future__ import annotations
 
+import queue
 import re
+import threading
 
-from PySide6.QtWidgets import QLabel, QMessageBox
+from PySide6.QtCore import QEventLoop, Qt, QTimer
+from PySide6.QtWidgets import (
+    QDialog,
+    QLabel,
+    QMessageBox,
+    QProgressBar,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .constants import GENERIC_EDITOR_PHRASES
 
@@ -43,6 +53,76 @@ def confirm_message(parent, title, text) -> bool:
     if label is not None:
         label.setWordWrap(True)
     return box.exec() == QMessageBox.StandardButton.Ok
+
+
+class _WaitBox(QDialog):
+    """Cannot be dismissed: the work behind it cannot be stopped halfway."""
+
+    def __init__(self, parent, text: str):
+        super().__init__(parent)
+        self.setWindowTitle("ShortsFactory")
+        self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
+        self.setModal(True)
+        self.setMinimumWidth(380)
+        label = QLabel(text)
+        label.setWordWrap(True)
+        bar = QProgressBar()
+        bar.setRange(0, 0)
+        bar.setTextVisible(False)
+        layout = QVBoxLayout(self)
+        layout.addWidget(label)
+        layout.addWidget(bar)
+
+    def reject(self):
+        pass
+
+    def closeEvent(self, event):
+        event.ignore()
+
+
+def run_with_wait_box(parent, text: str, work, on_message=None):
+    """Return work(say) without freezing the window, or raise what it raised.
+
+    ``work`` runs in a thread and must not touch any widget; ``say(message)``
+    hands text back to ``on_message`` in the window's own thread. The box blocks
+    clicks meanwhile, so nothing else can start on the same files.
+    """
+    show = on_message or (lambda _message: None)
+    if not isinstance(parent, QWidget):
+        return work(show)
+
+    messages: queue.SimpleQueue = queue.SimpleQueue()
+    outcome: dict = {}
+
+    def run():
+        try:
+            outcome["result"] = work(messages.put)
+        except BaseException as exc:  # handed to the caller below
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=run, daemon=True)
+    box = _WaitBox(parent, text)
+    loop = QEventLoop()
+
+    def poll():
+        finished = not thread.is_alive()
+        while not messages.empty():
+            show(messages.get())
+        if finished:
+            loop.quit()
+
+    timer = QTimer()
+    timer.timeout.connect(poll)
+    timer.start(30)
+    box.show()
+    thread.start()
+    loop.exec()
+    timer.stop()
+    box.done(0)
+    box.deleteLater()
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["result"]
 
 
 def format_time(milliseconds: int) -> str:
