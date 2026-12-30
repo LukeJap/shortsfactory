@@ -529,6 +529,7 @@ def test_timeline_buttons_do_not_overlap_at_any_size():
                     window.fit_selection_button, window.fit_source_button,
                     window.timeline_zoom_slider,
                 )
+                if widget.isVisible()
             ]
             assert all(a.right() < b.left() for a, b in zip(row, row[1:])), size
     finally:

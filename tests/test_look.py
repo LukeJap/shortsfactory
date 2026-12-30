@@ -64,10 +64,32 @@ def test_the_stylesheet_only_uses_the_look_s_own_colours(look):
         used = {value.upper() for value in re.findall(r"#[0-9A-Fa-f]{6}\b", stylesheet())}
         assert "$" not in stylesheet()
         # Black shows behind the video itself in either look.
-        own = {value.upper() for value in vars(theme.PALETTES[look]).values()}
+        own = {str(value).upper() for value in vars(theme.PALETTES[look]).values()}
         assert used <= own | {"#000000"}
     finally:
         theme.set_look(theme.DEFAULT_LOOK)
+
+
+def test_a_new_install_starts_dark_in_montserrat():
+    assert theme.DEFAULT_LOOK == "dark"
+    QApplication.instance() or QApplication([])
+    assert theme.font_family() == "Montserrat"
+
+
+def test_the_timeline_waves_repeat_without_a_seam():
+    """The right edge of the tile must carry on into its left edge."""
+    from gui_app.panels.waves import wave_tile
+
+    QApplication.instance() or QApplication([])
+    theme.set_look("dark")
+    tile = wave_tile(150, 56, 11).toImage()
+    jumps = sum(
+        abs(tile.pixelColor(149, y).alpha() - tile.pixelColor(0, y).alpha()) for y in range(56)
+    )
+    inside = sum(
+        abs(tile.pixelColor(75, y).alpha() - tile.pixelColor(76, y).alpha()) for y in range(56)
+    )
+    assert jumps <= inside * 3 + 600
 
 
 def test_changing_the_look_changes_the_window_and_is_remembered(window):

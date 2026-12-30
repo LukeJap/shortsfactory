@@ -62,6 +62,9 @@ tests/                          ~60 test modules, all pure-python/headless
   full-height 9:16 preview on the right, the timeline underneath. The one thing
   to press next is the only `action`-coloured button. Technical output lives
   behind Details.
+- Dark is the starting look (Luke, Dec 30 2026), lettering is Montserrat
+  (`assets/fonts`), and his black and red waves (`panels/waves.py`) mark the
+  opening screen, the empty clip list, the timeline clip and progress.
 - Square corners, plain sentence-case words, no gradients, cyan or purple.
   Colours come only from `theme.py`; `tests/test_look.py` checks that, plus
   readable contrast and no cut-off buttons from 1180x700 up.

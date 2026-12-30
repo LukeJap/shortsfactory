@@ -1559,7 +1559,7 @@ class EditorAssetsMixin:
 
         del exit_status
 
-        self.generate_sfx_button.setText("Add sound effects")
+        self.generate_sfx_button.setText("Add sounds")
         self.update_sfx_button_state()
 
         if exit_code != 0:

@@ -125,6 +125,7 @@ def setting(name: str, note: str, control: QWidget, value: QWidget | None = None
         words.addWidget(label(note, "Soft", wrap=True))
     title = QWidget()
     title.setLayout(words)
+    title.setObjectName("SettingName")  # layout.fit sets its width
     title.setFixedWidth(230)
     grid.addWidget(title, 0, 0)
     grid.addWidget(control, 0, 1)

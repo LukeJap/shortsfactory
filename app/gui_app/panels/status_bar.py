@@ -12,7 +12,7 @@ def build(win) -> QWidget:
     win.render_progress_stage_label = label("", "Value")
     win.render_progress_bar = WaveProgressBar()
     win.render_progress_bar.setRange(0, 100)
-    win.render_progress_bar.setFixedWidth(260)
+    win.render_progress_bar.setFixedWidth(420)
     win.render_progress_time_label = label("", "Soft")
     win.progress_group = QWidget()
     win.progress_group.setLayout(

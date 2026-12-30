@@ -1604,6 +1604,9 @@ class RecapMixin:
         except (OSError, ValueError, RecapInputError, RecapRenderError, RecapEffectsError) as exc:
             message = f"Caption-free Recap editor base is unavailable: {exc}"
             self.append_recap_log(f"ERROR: {message}")
+            # The Recap never opened, so the next edit must not go into its plan.
+            if hasattr(self, "load_editor_asset_plan_state"):
+                self.load_editor_asset_plan_state()
             if isinstance(self, QWidget):
                 show_message(self, QMessageBox.Icon.Warning, "Recap", message)
             return
@@ -1676,6 +1679,7 @@ class RecapMixin:
 
         if hasattr(self, "refresh_editor_asset_timeline"):
             self.refresh_editor_asset_timeline()
+        self.refresh_recap_voiceover_list()
         if hasattr(self, "timeline"):
             self.timeline.setFocus()
         self.append_recap_log("Recap sequence opened in the existing editor timeline.")

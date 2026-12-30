@@ -19,7 +19,7 @@ def build(win) -> QWidget:
     win.sfx_switch = Switch(checked=win.sfx_mode != "OFF")
     win.sfx_switch.toggled.connect(lambda on: win.sfx_mode_changed("AUTO" if on else "OFF"))
     win.generate_sfx_button = button(
-        "Add sound effects", "", win.generate_sfx,
+        "Add sounds", "", win.generate_sfx,
         "Picks sounds for this clip and puts them on the timeline, where you can change them.",
     )
     win.generate_sfx_button.setEnabled(False)

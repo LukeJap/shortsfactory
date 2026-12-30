@@ -151,7 +151,7 @@ QSlider::sub-page:horizontal:disabled { background: $track; }
 QSlider::handle:horizontal:disabled { background: $well; border-color: $track; }
 
 QProgressBar { background: $well; border: none; color: transparent; min-height: 8px; max-height: 8px; }
-QProgressBar#Waves { min-height: 14px; max-height: 14px; }
+QProgressBar#Waves { min-height: 24px; max-height: 24px; }
 QProgressBar::chunk { background: $action; }
 
 QToolTip {

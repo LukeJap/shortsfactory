@@ -42,6 +42,8 @@ class Palette:
     visual: str = "#D9C27A"
     narrator: str = "#F0F3E6"
     clip_ink: str = "#161616"
+    playhead: str = "#E84C34"
+    video_waves: bool = False  # the clip on the timeline is painted with waves
 
 
 PALETTES = {
@@ -54,9 +56,10 @@ PALETTES = {
         bg="#000000", well="#191919", line="#333333", ink="#F0F3E6", soft="#A3A89C",
         main="#F0F3E6", on_main="#000000", action="#FF0040", on_action="#FFFFFF",
         warn="#FF5C84", selection="#2B2B2B", track="#454545",
+        video="#000000", video_edge="#F0F3E6", playhead="#FFFFFF", video_waves=True,
     ),
 }
-DEFAULT_LOOK = "light"
+DEFAULT_LOOK = "dark"
 
 _look = DEFAULT_LOOK
 _family: str | None = None

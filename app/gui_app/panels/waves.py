@@ -1,71 +1,137 @@
-"""The black and red wave pattern: still on the opening screen, moving in the
-progress bar while the app works."""
+"""Luke's black and red waves, all drawn here: big on the opening screen and
+the empty clip list, small on the timeline clip and the progress bar."""
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap, QPolygonF
-from PySide6.QtWidgets import QProgressBar, QWidget
+from PySide6.QtWidgets import QProgressBar, QSizePolicy, QWidget
 
 from .. import theme
 
-RED = QColor("#FF0040")
-BLACK = QColor("#000000")
+
+def _ease(value: float) -> float:
+    value = min(1.0, max(0.0, value))
+    return value * value * (3 - 2 * value)
 
 
-def _paint_waves(painter: QPainter, width: int, height: int, bands: int = 26) -> None:
+def _stripe(painter, xs, middle: Callable, thick: Callable) -> None:
+    """One wave: a line down its middle and how thick it is along the way."""
+    top, bottom = [], []
+    for x in xs:
+        y, half = middle(x), thick(x) / 2
+        top.append(QPointF(x, y - half))
+        bottom.append(QPointF(x, y + half))
+    painter.drawPolygon(QPolygonF(top + bottom[::-1]))
+
+
+def _ready(picture: QPixmap, stripes: QColor, ratio: float) -> QPainter:
+    picture.setDevicePixelRatio(ratio)
+    picture.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(picture)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.fillRect(0, 0, width, height, RED)
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(BLACK)
-    step = height / bands
-    swing = step * 2.1
-    for band in range(-3, bands + 6):
-        drift = band / bands
-        top, bottom = [], []
-        for x in range(0, width + 7, 6):
-            along = x / width
-            y = (
-                band * step
-                + swing * math.sin(along * 7.5 + drift * 1.7)
-                + swing * 0.75 * math.sin(along * 15 - drift * 2.6) * math.sin(drift * 3 + 0.6)
-            )
-            thick = step * (0.5 + 0.2 * math.sin(along * 7.5 + drift * 5))
-            top.append(QPointF(x, y))
-            bottom.append(QPointF(x, y + thick))
-        painter.drawPolygon(QPolygonF(top + bottom[::-1]))
+    painter.setBrush(stripes)
+    return painter
 
 
 class WavePicture(QWidget):
-    """Painted once per size and kept."""
+    """Waves that thin out to nothing towards the words.
 
-    def __init__(self):
+    `strength(across, down)` says how thick they are at a spot, from 0 to 1.
+    Painted once per size and kept.
+    """
+
+    STEP = 34  # from one wave to the next
+
+    def __init__(self, strength: Callable[[float, float], float]):
         super().__init__()
+        self.strength = strength
         self._picture = QPixmap()
+        self._painted_for = None
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+
+    def _paint_waves(self) -> None:
+        width, height, step = self.width(), self.height(), self.STEP
+        ratio = self.devicePixelRatioF()
+        self._picture = QPixmap(self.size() * ratio)
+        painter = _ready(self._picture, theme.color("action"), ratio)
+        xs = range(-8, width + 17, 8)
+
+        def full(x):
+            return _ease(self.strength(x / width, 0.0))
+
+        # Solid colour above the first wave, black hills under the last one.
+        last = round(height / step) - 2
+        for band in range(2, last + 1):
+            drift = band * 0.16
+
+            def middle(x, base=band * step, drift=drift):
+                along = x / 78
+                lean = along - drift * 0.3
+                return (
+                    base
+                    + step * 2.1 * math.sin(lean + 0.6 * math.sin(lean))
+                    + step * 0.8 * math.sin(along * 0.47 + drift * 0.9)
+                )
+
+            def thick(x, base=band * step, drift=drift):
+                pulse = 0.5 + 0.16 * math.sin(x / 78 + drift * 2.2)
+                return step * pulse * _ease(self.strength(x / width, base / height))
+
+            if band == 2:  # it slides up out of sight towards the words
+                edge = [QPointF(x, middle(x) - (1 - full(x)) * step * 12) for x in xs]
+                painter.drawPolygon(
+                    QPolygonF([QPointF(xs[0], -height), *edge, QPointF(xs[-1], -height)])
+                )
+            _stripe(painter, xs, middle, thick)
+        painter.end()
 
     def paintEvent(self, _event):
-        size = self.size() * self.devicePixelRatioF()
-        if self._picture.size() != size:
-            self._picture = QPixmap(size)
-            self._picture.setDevicePixelRatio(self.devicePixelRatioF())
-            painter = QPainter(self._picture)
-            _paint_waves(painter, self.width(), self.height())
-            painter.end()
+        wanted = (self.size(), self.devicePixelRatioF(), theme.look())
+        if self._painted_for != wanted and not self.size().isEmpty():
+            self._paint_waves()
+            self._painted_for = wanted
         QPainter(self).drawPixmap(0, 0, self._picture)
+
+
+_tiles: dict[tuple, QPixmap] = {}
+
+
+def wave_tile(length: int, height: int, step: float, ratio: float = 1.0) -> QPixmap:
+    """A strip of waves whose right end meets its left end, so it can repeat."""
+    key = (length, height, step, ratio, theme.look())
+    if key not in _tiles:
+        tile = QPixmap(round(length * ratio), round(height * ratio))
+        painter = _ready(tile, theme.color("action"), ratio)
+        turn = 2 * math.pi / length
+        for band in range(-3, math.ceil(height / step) + 4):
+            _stripe(
+                painter,
+                range(-4, length + 5, 2),
+                lambda x, b=band: b * step
+                + step * 1.5 * math.sin(x * turn + b * 0.16 + 0.6 * math.sin(x * turn))
+                + step * 0.3 * math.sin(2 * x * turn - b * 0.5),
+                lambda x, b=band: step * (0.5 + 0.13 * math.sin(x * turn + b)),
+            )
+        painter.end()
+        _tiles[key] = tile
+    return _tiles[key]
 
 
 class WaveProgressBar(QProgressBar):
     """Range 0..0 means busy with no known end: the whole bar fills and moves."""
 
-    TILE = 36
+    LENGTH = 96
 
     def __init__(self):
         super().__init__()
         self.setTextVisible(False)
         self.setObjectName("Waves")
-        self._tile = QPixmap()
         self._shift = 0
         self._timer = QTimer(self)
         self._timer.setInterval(50)
@@ -80,32 +146,15 @@ class WaveProgressBar(QProgressBar):
         self._timer.stop()
 
     def _advance(self):
-        self._shift = (self._shift + 1) % self.TILE
+        self._shift = (self._shift + 1) % self.LENGTH
         self.update()
-
-    def _make_tile(self, height: int) -> QPixmap:
-        tile = QPixmap(self.TILE, height)
-        tile.fill(RED)
-        painter = QPainter(tile)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(BLACK)
-        for start in (-self.TILE, 0, self.TILE):
-            left = [
-                QPointF(start + 9 + 7 * math.sin(y / height * math.pi * 1.6), y)
-                for y in range(height + 1)
-            ]
-            right = [QPointF(point.x() + 15, point.y()) for point in left]
-            painter.drawPolygon(QPolygonF(left + right[::-1]))
-        painter.end()
-        return tile
 
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.fillRect(self.rect(), theme.color("well"))
-        if self._tile.height() != self.height():
-            self._tile = self._make_tile(self.height())
         busy = self.minimum() == self.maximum()
         share = 1.0 if busy else (self.value() - self.minimum()) / (self.maximum() - self.minimum())
         filled = QRectF(0, 0, round(self.width() * share), self.height())
-        painter.drawTiledPixmap(filled, self._tile, QPointF(-self._shift % self.TILE, 0))
+        painter.fillRect(filled, theme.color("bg"))
+        tile = wave_tile(self.LENGTH, self.height(), 8, self.devicePixelRatioF())
+        painter.drawTiledPixmap(filled, tile, QPointF(-self._shift % self.LENGTH, 0))

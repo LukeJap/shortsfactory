@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from PySide6.QtMultimediaWidgets import QVideoWidget
-from PySide6.QtWidgets import QStackedWidget, QWidget
+from PySide6.QtWidgets import QWidget
 
 from ..widgets import AspectRatioContainer, ProgramMonitorComposition
 from .common import IconButton, PlayButton, Slider, column, label, paint_icon, row
-from .waves import WavePicture
 
 SIDE = 24
 TOP = 16
@@ -50,18 +49,13 @@ def build(win) -> QWidget:
         video_sink.videoFrameChanged.connect(win.program_monitor_composition.set_background_frame)
     win.refresh_program_monitor_filter_preview()
 
-    waves = AspectRatioContainer(9, 16)
-    waves.set_content(WavePicture())
-    win.preview_pages = QStackedWidget()
-    win.preview_pages.addWidget(win.program_monitor_viewport)
-    win.preview_pages.addWidget(waves)
-
     win.play_button = PlayButton()
     win.play_button.setToolTip("Play or pause (Space)")
     win.play_button.setEnabled(False)
     win.play_button.clicked.connect(win.toggle_playback)
     win.current_time_label = label("0:00", "Clock")
     win.duration_label = label("0:00", "ClockTotal")
+    win.duration_slash = label("/", "ClockTotal")
     win.youtube_ui_preview_toggle = IconButton(
         "phone", "Show where the Shorts buttons sit. Never exported."
     )
@@ -77,7 +71,7 @@ def build(win) -> QWidget:
     win.transport.setFixedHeight(TRANSPORT_HEIGHT)
     win.transport.setLayout(
         row(
-            win.play_button, win.current_time_label, label("/", "ClockTotal"), win.duration_label,
+            win.play_button, win.current_time_label, win.duration_slash, win.duration_label,
             None, win.youtube_ui_preview_toggle, _VolumeIcon(), win.preview_volume_slider,
             spacing=6,
         )
@@ -86,6 +80,6 @@ def build(win) -> QWidget:
     win.transport.layout().setStretchFactor(win.preview_volume_slider, 3)
 
     panel = PreviewColumn()
-    panel.setLayout(column(win.preview_pages, win.transport, margins=(SIDE, TOP, SIDE, 0)))
+    panel.setLayout(column(win.program_monitor_viewport, win.transport, margins=(SIDE, TOP, SIDE, 0)))
     panel.layout().setStretch(0, 1)
     return panel

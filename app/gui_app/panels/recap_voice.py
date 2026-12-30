@@ -20,6 +20,8 @@ def _semitones(value: float) -> str:
 def build(win) -> QWidget:
     win.recap_voice_combo = QComboBox()
     win.recap_voice_combo.addItem(win.recap_voice)
+    # Small windows shrink the list of voices, not the buttons beside it.
+    win.recap_voice_combo.setMinimumWidth(64)
     win.recap_voice_combo.currentTextChanged.connect(win.recap_voice_changed)
     win.recap_voice_preview_button = button(
         "Listen", "Link", win.preview_recap_voice, "Hear this voice say one line."

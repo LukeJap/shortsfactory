@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QFrame, QPushButton, QScrollArea, QSizePolicy, QVB
 from .. import theme
 from ..constants import LONG_SOURCE_CLIP_COUNT
 from .common import button, column, label, line, row, set_role
+from .waves import WavePicture
 
 THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT = 42, 74
 
@@ -132,6 +133,8 @@ def build(win) -> QWidget:
     panel.setLayout(
         column(win.clips_header, win.clips_empty, win.clips_find_row, win.clips_scroll, line())
     )
+    win.clips_waves = WavePicture(lambda _across, down: down * 1.5 - 0.35)
+    panel.layout().insertWidget(4, win.clips_waves, 1)
     foot = column(win.build_batch_clips_controls(), margins=(24, 14, 24, 14))
     panel.layout().addLayout(foot)
     panel.layout().setStretchFactor(win.clips_scroll, 1)
@@ -145,3 +148,5 @@ def show_find_button(win, has_clips: bool) -> None:
         home.addWidget(win.find_clips_button)
     set_role(win.find_clips_button, "Link" if has_clips else "Primary")
     win.clips_empty.setVisible(not has_clips)
+    win.clips_waves.setVisible(not has_clips)
+    win.clips_scroll.setVisible(has_clips)

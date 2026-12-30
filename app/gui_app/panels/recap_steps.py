@@ -31,7 +31,7 @@ class Step(QFrame):
                 words.addWidget(action)
             else:
                 words.addLayout(action)
-        line_up = row(figure, words, self.tick, margins=(24, 16, 24, 16), spacing=14)
+        line_up = row(figure, words, self.tick, margins=(24, 16, 16, 16), spacing=10)
         line_up.setStretch(1, 1)
         line_up.setAlignment(figure, Qt.AlignmentFlag.AlignTop)
         line_up.setAlignment(self.tick, Qt.AlignmentFlag.AlignTop)

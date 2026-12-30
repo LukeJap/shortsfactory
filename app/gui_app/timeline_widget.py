@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QSizePolicy, QSlider
 
 from . import theme
 from .helpers import format_clock, format_precise_time
+from .panels.waves import wave_tile
 
 
 class SuggestionSlider(QSlider):
@@ -2503,6 +2504,9 @@ class SuggestionSlider(QSlider):
         if block is not None:
             x, y, width, tall = (int(value) for value in block)
             painter.fillRect(x, y, width, tall, theme.color("video"))
+            if theme.colors().video_waves:
+                tile = wave_tile(150, tall, 11, self.devicePixelRatioF())
+                painter.drawTiledPixmap(x, y, width, tall, tile)
             # The suggestions show through while the clip is still everything.
             for index, (start, end, _score) in enumerate(self.suggested_ranges):
                 inside = self.selection_start <= start and end <= self.selection_end
@@ -2594,8 +2598,9 @@ class SuggestionSlider(QSlider):
         playhead = self.value()
         if self.viewport_start <= playhead <= self.viewport_end:
             x = int(self.value_to_x(playhead))
-            action = theme.color("action")
+            action = theme.color("playhead")
             top = lanes["ruler_bottom"] - 15
+            painter.fillRect(x - 3, lanes["source_top"], 7, lanes["source_height"], theme.color("video"))
             painter.fillRect(x - 1, top + 8, 3, lanes["lane_bottom"] - top - 8, action)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(action)

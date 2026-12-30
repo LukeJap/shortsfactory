@@ -1,4 +1,4 @@
-"""The first screen: open an episode, or carry on with one."""
+"""The first screen: open an episode, or carry on with one, in front of the waves."""
 
 from __future__ import annotations
 
@@ -12,8 +12,31 @@ from PySide6.QtWidgets import QPushButton, QScrollArea, QFrame, QSizePolicy, QWi
 from .. import theme
 from ..widgets import DropZone
 from .common import column, label
+from .waves import WavePicture
 
 ROWS = 5
+WORDS_WIDTH = 620
+MARGIN = 110
+
+
+class OpeningScreen(QWidget):
+    """The words on the left, waves over the whole rest of the window."""
+
+    def __init__(self, words: QWidget):
+        super().__init__()
+        self.waves = WavePicture(self._strength)
+        self.waves.setParent(self)
+        self.words = words
+        words.setParent(self)
+
+    def _strength(self, across: float, _down: float) -> float:
+        words_end = MARGIN + WORDS_WIDTH
+        return (across * self.width() - words_end) / max(1, (self.width() - words_end) * 0.6)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.waves.setGeometry(self.rect())
+        self.words.setGeometry(0, 0, min(self.width(), MARGIN + WORDS_WIDTH + 20), self.height())
 
 
 def _when(moment: float) -> str:
@@ -80,14 +103,14 @@ def build(win) -> QWidget:
     win.recent_list = column()
     win.recent_buttons = []
     inside = QWidget()
-    inside.setMaximumWidth(1130)
+    inside.setMaximumWidth(WORDS_WIDTH)
     inside.setLayout(
         column(win.drop_zone, win.recent_heading, win.recent_list, margins=(0, 0, 0, 24))
     )
     inside.layout().insertSpacing(1, 60)
     inside.layout().insertSpacing(3, 6)
     outer = QWidget()
-    outer.setLayout(column(None, inside, None, margins=(110, 24, 110, 24)))
+    outer.setLayout(column(None, inside, None, margins=(MARGIN, 24, 20, 24)))
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -95,7 +118,7 @@ def build(win) -> QWidget:
     scroll.setWidget(outer)
     scroll.viewport().setAutoFillBackground(False)
     outer.setAutoFillBackground(False)
-    return scroll
+    return OpeningScreen(scroll)
 
 
 def refresh(win, entries: list[dict]) -> None:

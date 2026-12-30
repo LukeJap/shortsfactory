@@ -26,7 +26,6 @@ class WorkspaceMixin:
         self.request_recent_pictures()
         self.player.pause()
         self.screens.setCurrentWidget(self.opening_screen)
-        self.preview_pages.setCurrentIndex(1)
         self._show_editor_controls(False)
 
     def request_recent_pictures(self):
@@ -48,7 +47,6 @@ class WorkspaceMixin:
 
     def show_editor_screen(self):
         self.screens.setCurrentWidget(self.editor_screen)
-        self.preview_pages.setCurrentIndex(0)
         self._show_editor_controls(True)
 
     def toggle_opening_screen(self):

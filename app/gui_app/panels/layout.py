@@ -47,17 +47,18 @@ def build(win) -> QWidget:
     editor.setLayout(column(upper, line(), win.timeline_area))
     editor.layout().setStretch(0, 1)
 
+    win.editor_screen = QWidget()
+    win.editor_screen.setLayout(row(editor, line(vertical=True), win.preview_column, spacing=0))
+    win.editor_screen.layout().setStretch(0, 1)
+
     win.screens = QStackedWidget()
     win.opening_screen = opening.build(win)
-    win.editor_screen = editor
     win.screens.addWidget(win.opening_screen)
-    win.screens.addWidget(editor)
+    win.screens.addWidget(win.editor_screen)
 
-    middle = row(win.screens, line(vertical=True), win.preview_column, spacing=0)
-    middle.setStretch(0, 1)
     root = QWidget()
     root.setObjectName("Root")
-    root.setLayout(column(bar, line(), middle, line(), status_bar.build(win)))
+    root.setLayout(column(bar, line(), win.screens, line(), status_bar.build(win)))
     root.layout().setStretch(2, 1)
     return root
 
@@ -69,4 +70,9 @@ def fit(win) -> None:
         return
     small = root.width() < SMALL_WINDOW
     win.mode_specific_stack.setFixedWidth(LIST_WIDTH_SMALL if small else LIST_WIDTH)
+    for name in win.tool_tabs.findChildren(QWidget, "SettingName"):
+        name.setFixedWidth(160 if small else 230)
+    win.timeline_zoom_slider.setVisible(not small)  # the wheel, Fit clip and Whole video remain
+    win.duration_slash.setVisible(not small)
+    win.duration_label.setVisible(not small)
     win.preview_column.fit(root.width(), root.height() - 64 - 40 - 2)

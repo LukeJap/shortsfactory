@@ -13,9 +13,9 @@ from .common import Slider, button, column, label, row
 def build(win) -> QWidget:
     win.selection_label = label("", "Strong")
     win.start_button = button(
-        "Start here", "Link", win.set_start, "Start the clip where the red line is."
+        "Start here", "Link", win.set_start, "Start the clip at the marker."
     )
-    win.end_button = button("End here", "Link", win.set_end, "End the clip where the red line is.")
+    win.end_button = button("End here", "Link", win.set_end, "End the clip at the marker.")
     win.fit_selection_button = button(
         "Fit clip", "Link", win.fit_timeline_selection, "Zoom to the clip (F)"
     )
