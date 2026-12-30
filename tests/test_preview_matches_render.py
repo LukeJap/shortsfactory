@@ -93,3 +93,10 @@ def test_lines_are_balanced_instead_of_filled():
     assert wrap_balanced([30, 30, 30, 30], 5, 100) == [[0, 1], [2, 3]]
     assert wrap_balanced([30, 30], 5, 100) == [[0, 1]]
     assert wrap_balanced([200], 5, 100) == [[0]]
+
+
+def test_a_line_marked_cut_is_left_out_and_the_words_after_it_regroup():
+    monitor = _Monitor(_words("so um"), _words("they give away", start=2.0))
+    monitor.manual_cut_segments = {(0, 1000)}
+    assert monitor.shown(100) == []
+    assert monitor.shown(2100) == ["they", "give"]

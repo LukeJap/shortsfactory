@@ -829,6 +829,46 @@ def test_final_render_failure_is_logged_without_touching_cached_voiceover(monkey
     assert any("ERROR: Recap render failed: ffmpeg failed" in line for line in window.log_lines)
 
 
+def test_generate_recap_mixes_in_the_chosen_music(monkeypatch, tmp_path):
+    context = _context(tmp_path)
+    context.voiceover_dir.mkdir(parents=True)
+    window = _RecapWindow(context, _inputs())
+    window.recap_sequence = {"segments": [{"segment_id": "N_001", "order": 1, "shots": []}]}
+    window.editor_asset_plan = {
+        "version": 1,
+        "clips": [{"id": "N_001", "kind": "VOICEOVER", "active": True}],
+    }
+    window.music_path = tmp_path / "song.mp3"
+    window.music_volume = 25
+    window.open_final_video = lambda path: None
+
+    def render(*args, output_path, **kwargs):
+        output_path.write_bytes(b"video")
+        return output_path
+
+    mixed = []
+    monkeypatch.setattr(recap_module, "resolve_recap_source_video", lambda identity: context.source_video)
+    monkeypatch.setattr(
+        recap_module, "build_portrait_framing_plan_for_video", lambda path, **_kwargs: {}
+    )
+    monkeypatch.setattr(recap_module, "write_portrait_framing_plan", lambda *args: None)
+    monkeypatch.setattr(recap_module, "build_narration_captions", lambda *args, **kwargs: {"segments": []})
+    monkeypatch.setattr(recap_module, "write_narration_captions", lambda *args: None)
+    monkeypatch.setattr(recap_module, "build_duck_plan", lambda sequence, **_kwargs: {"narration_keyframes": []})
+    monkeypatch.setattr(recap_module, "write_duck_plan", lambda *args: None)
+    monkeypatch.setattr(recap_module, "create_recap_effects_plan", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        recap_module, "load_recap_effects", lambda **_kwargs: {"sfx_events": [{"start": 1, "end": 2}]}
+    )
+    monkeypatch.setattr(recap_module, "render_recap", render)
+    monkeypatch.setattr(recap_module, "mix_music", lambda *args: mixed.append(args))
+
+    assert window.generate_recap_final_render() is True, window.log_lines
+    assert mixed == [
+        (context.final_recap_path, window.music_path, 0.25, [{"start": 1, "end": 2}])
+    ]
+
+
 def test_v2_generate_voiceover_uses_active_root_and_only_narration(monkeypatch, tmp_path):
     context = _context(tmp_path)
     inputs = _inputs()

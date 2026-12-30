@@ -129,7 +129,7 @@ class EditorAssetsMixin:
         self.refresh_editor_asset_timeline()
 
 
-    def retarget_editor_asset_context_to_current_selection(self):
+    def retarget_editor_asset_context_to_current_selection(self, *, save: bool = True):
 
         if (
             not self.video_path
@@ -148,8 +148,12 @@ class EditorAssetsMixin:
             self.end_ms / 1000,
             clear_clips_on_change=False,
         )
-        self.save_editor_asset_plan_state()
-        self.refresh_editor_asset_timeline()
+        # Mid-drag the plan only follows along in memory. Letting go saves it,
+        # so the whole drag is one step to undo.
+        self.selection_drag_unsaved = not save
+        if save:
+            self.save_editor_asset_plan_state()
+            self.refresh_editor_asset_timeline()
 
 
     def load_editor_asset_plan_state(self):
@@ -256,6 +260,24 @@ class EditorAssetsMixin:
         return clips
 
 
+    def prepare_sfx_soon(self):
+        """Load the effects at the current speed once changes settle, so
+        dragging the speed slider does not load them at every step."""
+
+        timer = getattr(self, "sfx_prepare_timer", None)
+        if timer is not None:
+            timer.start()
+
+
+    def prepare_sfx_preview(self):
+
+        rate = self.player.playbackRate()
+        for clip in self.visible_editor_asset_clips():
+            path = Path(str(clip.get("asset_path") or ""))
+            if str(clip.get("kind")).upper() == "SFX" and path.is_file():
+                self.sfx_preview.prepare(path, rate)
+
+
     def refresh_editor_asset_timeline(self):
 
         if hasattr(
@@ -264,12 +286,7 @@ class EditorAssetsMixin:
         ):
             clips = self.visible_editor_asset_clips()
             self.timeline.set_asset_clips(clips)
-            if hasattr(self, "sfx_preview"):
-                rate = self.player.playbackRate()
-                for clip in clips:
-                    path = Path(str(clip.get("asset_path") or ""))
-                    if str(clip.get("kind")).upper() == "SFX" and path.is_file():
-                        self.sfx_preview.prepare(path, rate)
+            self.prepare_sfx_soon()
 
             selected_asset_id = (
                 getattr(self, "selected_timeline_item_id", None)
@@ -1458,7 +1475,9 @@ class EditorAssetsMixin:
             != QMediaPlayer.PlaybackState.PlayingState
         ):
             self.sfx_preview_triggered.clear()
-            self.sfx_preview_last_position = -1
+            # The first report after pressing play can come well into the clip;
+            # remember where it set off from so nothing in between is missed.
+            self.sfx_preview_last_position = int(position_ms) - 1
             return
 
         # Position reports are far enough apart to step right over a short
@@ -1539,7 +1558,7 @@ class EditorAssetsMixin:
                     )
                     self.play_sfx_preview_clip(
                         clip,
-                        late_ms=0 if playing_on else int(position_ms) - start_ms,
+                        late_ms=0 if passed else int(position_ms) - start_ms,
                     )
                     self.sfx_preview_triggered.add(
                         clip_id

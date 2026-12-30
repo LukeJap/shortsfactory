@@ -51,6 +51,25 @@ app/gui_app/style.py            dark theme (incl. QMessageBox styling)
 tests/                          ~60 test modules, all pure-python/headless
 ```
 
+## Saved work, undo and the live preview
+
+- `app/project_store.py` keeps one project per source video in
+  `output/projects/`: every clip's edits, cuts, suggestions and music. The
+  `output/*.json` working files are only the clip that is open right now. Save
+  edits through `save_editor_asset_plan_state()`, which also feeds undo.
+- During a drag, change things in memory and save once on release. Saving on
+  every mouse move is slow and turns one drag into many undo steps.
+- `SHORTSFACTORY_OUTPUT_DIR` moves the whole output folder. Tests must use it
+  (tests/conftest.py does), because the real folder holds Luke's saved work.
+- Preview sound effects (`gui_app/sfx_preview.py`) and scrub audio
+  (`gui_app/scrub_audio.py`) are decoded by ffmpeg into memory and mixed into
+  one output. Do not go back to QMediaPlayer for them: replaying a sound quickly
+  locks the window up. Before giving any QMediaPlayer a new file, clear it with
+  `setSource(QUrl())`.
+- Preview titles and captions are drawn by `gui_app/outlined_text.py` to match
+  libass. Caption word grouping lives in `app/caption_groups.py`, shared with
+  the renderer.
+
 ## Non-negotiable product rules
 
 1. **No AI-generated image inserts.** The feature was removed permanently. Do not
@@ -140,8 +159,9 @@ Voiceover in full for that.
 `Render Final Video` replays the existing base render, so a script change can
 never appear from an export alone.
 
-Known gap: no stage tells you the next one is now stale. Worth fixing the same
-way the narration hash check was — compare inputs, say so plainly.
+The recap panel says which step is out of date (`recap_media/freshness.py`
+compares hashes of the inputs, not file dates). `final_recap.json` records what
+the last final video was made from.
 
 ## Working style
 
@@ -179,10 +199,8 @@ GUI/media run. Regression sources: `input/s17e9a duct tape dystopia.mp4` (recap)
   - SFX / emoji lane population — does not reproduce: the editor plan holds
     7 VOICEOVER, 6 SFX, 4 RECAP_VISUAL_FX, 4 RECAP_MOTION, 3 EMOJI, all active.
 
-  Still genuinely open: **live music preview parity** (§29 — untested, not
-  disproven; the current editor plan contains no MUSIC clips at all, so music has
-  never been exercised on a Recap), and the **narrator voice selector** (§20 —
-  a feature, never built).
+  Still genuinely open: the **narrator voice selector** (§20 — a feature, never
+  built).
 
 - **Phase A batch pipeline: done and verified** (2026-09-23). `tools/batch_shorts.py`
   takes one episode + its transcript + `profiles/default.json` and produces N

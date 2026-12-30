@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QInputDialog, QLabel
+from PySide6.QtWidgets import QInputDialog, QLabel, QWidget
 
 from canvas_config import OUTPUT_WIDTH
 from persistent_title import (
@@ -165,30 +165,38 @@ class PersistentTitleMixin:
     def restore_program_monitor_overlay_stack(self):
         """Restore monitor overlays after the decoded foreground is raised."""
 
-        title = getattr(self, "persistent_title_preview_label", None)
-        if title is not None and title.isVisible():
-            title.raise_()
+        def values(name):
+            return list(getattr(self, name, {}).values())
 
-        caption = getattr(self, "caption_preview_label", None)
-        if caption is not None and caption.isVisible():
-            caption.raise_()
-
-        mock_ui = getattr(self, "youtube_shorts_mock_overlay", None)
-        if mock_ui is not None and mock_ui.isVisible():
-            mock_ui.raise_()
-
-        for handle in getattr(self, "persistent_title_resize_handles", {}).values():
-            if handle.isVisible():
-                handle.raise_()
-        for handle in getattr(self, "caption_resize_handles", {}).values():
-            if handle.isVisible():
-                handle.raise_()
-        readout = getattr(self, "persistent_title_resize_readout", None)
-        if readout is not None and readout.isVisible():
-            readout.raise_()
-        readout = getattr(self, "caption_resize_readout", None)
-        if readout is not None and readout.isVisible():
-            readout.raise_()
+        bottom_to_top = [
+            *getattr(self, "emoji_preview_labels", []),
+            *(
+                handle
+                for handles in getattr(self, "emoji_resize_handles", [])
+                for handle in handles.values()
+            ),
+            getattr(self, "persistent_title_preview_label", None),
+            getattr(self, "caption_preview_label", None),
+            getattr(self, "youtube_shorts_mock_overlay", None),
+            *values("persistent_title_resize_handles"),
+            *values("caption_resize_handles"),
+            getattr(self, "persistent_title_resize_readout", None),
+            getattr(self, "caption_resize_readout", None),
+            getattr(self, "emoji_resize_readout", None),
+        ]
+        wanted = [widget for widget in bottom_to_top if widget is not None and not widget.isHidden()]
+        if not wanted:
+            return
+        # Hidden overlays do not matter, but a hidden video layer does: it can
+        # be shown again at any moment without this being asked first.
+        layers = [
+            child for child in self.preview_overlay_host().children()
+            if isinstance(child, QWidget) and (child in wanted or child not in bottom_to_top)
+        ]
+        # Runs for every video frame, and each raise repaints the monitor.
+        if layers[-len(wanted):] != wanted:
+            for widget in wanted:
+                widget.raise_()
 
     def set_youtube_ui_preview_enabled(self, enabled: bool):
         self.youtube_ui_preview_enabled = bool(enabled)
@@ -210,9 +218,9 @@ class PersistentTitleMixin:
             overlay.setParent(host)
         overlay.setGeometry(host.contentsRect())
         if enabled:
-            overlay.show()
-            overlay.raise_()
-            overlay.update()
+            if overlay.isHidden():
+                overlay.show()
+                self.restore_program_monitor_overlay_stack()
         else:
             overlay.hide()
 

@@ -727,6 +727,10 @@ class ShortsFactoryWindow(
 
         self.sfx_preview = SfxPreview(self)
         self.scrub_audio = ScrubAudio(self)
+        self.sfx_prepare_timer = QTimer(self)
+        self.sfx_prepare_timer.setSingleShot(True)
+        self.sfx_prepare_timer.setInterval(250)
+        self.sfx_prepare_timer.timeout.connect(self.prepare_sfx_preview)
 
         self.music_preview_audio = QAudioOutput()
         self.music_preview_player = QMediaPlayer()

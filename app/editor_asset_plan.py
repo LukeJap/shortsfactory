@@ -7,6 +7,7 @@ this boundary so pre-removal plan files remain safe to open.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from safe_io import read_json_recovering, write_json_atomic
@@ -56,8 +57,12 @@ def _normalized_source_path(
 ) -> str:
 
     text = str(value or "").strip()
-    if not text:
-        return ""
+    return _resolved_path_text(text) if text else ""
+
+
+@lru_cache(maxsize=64)
+def _resolved_path_text(text: str) -> str:
+    """Asked many times per mouse move, and each answer costs a disk lookup."""
 
     try:
         return str(

@@ -373,3 +373,50 @@ def test_copy_and_paste_puts_a_new_clip_at_the_playhead(make_window, episode, mo
     before = len(_sfx_ids(window.editor_asset_plan))
     window.paste_clip()
     assert len(_sfx_ids(window.editor_asset_plan)) == before
+
+
+def _trim_end(window, *ends):
+    """Drag the clip's right edge through these times and let go."""
+    timeline = window.timeline
+    timeline.dragging_handle = "end"
+    for end in ends:
+        timeline.selection_end = end
+        window.timeline_selection_changed(timeline.selection_start, end)
+    timeline.dragging_handle = None
+    window.timeline_selection_changed(timeline.selection_start, ends[-1])
+
+
+def test_a_trim_is_saved_once_and_is_one_undo_step(make_window, episode, monkeypatch):
+    window = make_window()
+    _open(window, episode)
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    _add_emoji(window, "a", 12.0)
+    saves = []
+    save = window.save_editor_asset_plan_state
+    monkeypatch.setattr(window, "save_editor_asset_plan_state", lambda: (saves.append(1), save())[-1])
+    _trim_end(window, *range(40_500, 50_500, 500))
+    assert len(saves) == 1
+    assert load_editor_asset_plan()["selection_end"] == 50.0
+    assert _emoji(window.editor_asset_plan) == ["a"]
+
+    window.undo_edit()
+    assert (window.start_ms, window.end_ms) == (10_000, 40_000)
+    assert window.timeline.selection_end == 40_000
+    assert _emoji(window.editor_asset_plan) == ["a"]
+    assert load_editor_asset_plan()["selection_end"] == 40.0
+    window.redo_edit()
+    assert window.end_ms == 50_000
+    window.undo_edit()
+    window.undo_edit()
+    assert _emoji(window.editor_asset_plan) == []
+
+
+def test_a_title_survives_a_trim(make_window, episode):
+    window = make_window()
+    _open(window, episode)
+    window.select_ai_suggestion(1, 10_000, 40_000, 80)
+    window.persistent_title_input.setText("Keep me")
+    _trim_end(window, 45_000, 50_000)
+    _add_emoji(window, "a", 12.0)
+    assert window.persistent_title_input.text() == "Keep me"
+    assert "Keep me" in json.dumps(window.editor_asset_plan)

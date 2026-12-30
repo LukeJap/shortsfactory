@@ -211,11 +211,14 @@ class CaptionPreviewMixin:
         start_ms, end_ms = int(getattr(self, "start_ms", 0)), int(getattr(self, "end_ms", 0))
         whole_clip = start_ms <= position_ms <= end_ms
         corrections = getattr(self, "transcript_corrections", {})
+        cut_lines = getattr(self, "manual_cut_segments", set())
         words: list[dict] = []
         for segment in getattr(self, "source_transcript_segments", []):
             if not isinstance(segment, dict):
                 continue
             first, last = segment.get("start_ms", 0), segment.get("end_ms", 0)
+            if (first, last) in cut_lines:
+                continue
             if whole_clip:
                 if last <= start_ms or first >= end_ms:
                     continue
@@ -355,7 +358,6 @@ class CaptionPreviewMixin:
             snug=True,
         )
         self._place_caption_label(*self.current_caption_position())
-        label.raise_()
         label.show()
 
         # Restore the Program Monitor's stable stack after a time-based

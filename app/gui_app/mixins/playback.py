@@ -42,6 +42,8 @@ class PlaybackMixin:
             else 1.0
         )
         self.player.setPlaybackRate(speed)
+        if hasattr(self, "prepare_sfx_soon"):
+            self.prepare_sfx_soon()
         if hasattr(self, "sync_music_preview"):
             self.sync_music_preview(force=True)
 
@@ -223,6 +225,10 @@ class PlaybackMixin:
         QTimer.singleShot(
             900,
             self.ensure_preview_playable,
+        )
+        QTimer.singleShot(
+            1500,
+            lambda: self.video_path == path and self.scrub_audio.prepare(path),
         )
 
         self.preview_prime_position_ms = 0
@@ -1125,14 +1131,19 @@ class PlaybackMixin:
 
         self.update_transcript_panel()
         if preserve_editor_assets:
+            self.retarget_editor_asset_context_to_current_selection(save=False)
+            return
+        if target_position is None and getattr(self, "selection_drag_unsaved", False):
             self.retarget_editor_asset_context_to_current_selection()
-            self.refresh_editor_asset_timeline()
-        else:
-            self.selected_sfx_clip_id = None
-            self.selected_emoji_clip_id = None
-            if target_position is None:
-                self.restore_clip_edits_for_selection()
-            self.refresh_editor_asset_timeline()
+            return
+        if target_position is not None and not self.timeline.asset_clips:
+            return
+        self.selected_sfx_clip_id = None
+        self.selected_emoji_clip_id = None
+        if target_position is None:
+            self.restore_clip_edits_for_selection()
+        self.refresh_editor_asset_timeline()
+
 
     def set_start(self):
 

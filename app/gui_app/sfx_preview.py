@@ -137,8 +137,10 @@ class SfxPreview:
         ready = [item for item in self._waiting if item[0] is sound]
         self._waiting = [item for item in self._waiting if item[0] is not sound]
         for _sound, asked, voice in ready:
-            if time.monotonic() - asked <= TOO_LATE_SECONDS:
-                self._start(sound, voice)
+            late = time.monotonic() - asked
+            if late <= TOO_LATE_SECONDS:
+                # Join it where it would be by now, not from its beginning.
+                self._start(sound, {**voice, "at": voice["at"] + round(late * RATE)})
 
     def _start(self, sound: _Sound, voice: dict) -> None:
         end = len(sound.samples) if voice["end"] is None else min(voice["end"], len(sound.samples))

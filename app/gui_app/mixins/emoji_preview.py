@@ -401,7 +401,6 @@ class EmojiPreviewMixin:
                 label.setFont(font)
                 label.setText(str(event.get("emoji", "?")))
 
-            label.raise_()
             label.show()
 
             self.layout_emoji_resize_handles(slot_index, screen_x, screen_y, emoji_width, emoji_height)

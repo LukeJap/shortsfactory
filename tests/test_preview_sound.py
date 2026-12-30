@@ -174,3 +174,38 @@ def test_scrubbing_slices_the_sound_under_the_playhead(app, tone):
     assert (scrub._process.processId(), len(scrub._samples)) == decoded  # not decoded again
     scrub.shutdown()
     assert scrub._sink is None and not scrub._samples
+
+
+def test_a_sound_that_loads_late_joins_where_it_would_be_by_now(sounds, tone, monkeypatch):
+    monkeypatch.setattr(sounds, "_pump", lambda: None)
+    sounds.play(tone, trim_in_ms=100)
+    sound = sounds.prepare(tone)
+    (_sound, asked, voice), = sounds._waiting
+    sounds._waiting = [(sound, asked - 0.3, voice)]
+    for _ in range(100):
+        if sound.samples is not None:
+            break
+        _wait(10)
+    assert sounds._voices[0]["at"] >= round(0.4 * RATE)
+
+
+def test_an_effect_just_after_pressing_play_is_not_skipped():
+    editor = _Editor([_clip("pop", 1.03, 0.08)])
+    playing = editor.player.playbackState
+    editor.player.playbackState = lambda: None
+    editor.trigger_sfx_previews(1000)
+    editor.player.playbackState = playing
+    editor.trigger_sfx_previews(1300)
+    assert editor.played == [("pop", 0)]
+
+
+def test_a_fast_drag_does_not_restart_decoding(app, tone):
+    parent = QWidget()
+    scrub = ScrubAudio(parent)
+    scrub.prepare(tone)
+    first = scrub._process.processId()
+    for position in range(0, 40 * 60_000, 60_000):
+        scrub.play_at(tone, position, 0.0)
+    assert scrub._window_start_ms == 0
+    assert scrub._process.processId() in (first, 0)
+    scrub.shutdown()

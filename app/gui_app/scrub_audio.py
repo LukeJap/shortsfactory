@@ -1,11 +1,14 @@
 """Short bursts of the clip's own sound while the playhead is dragged.
 
-One minute around the playhead is decoded once and kept in memory; every burst
-is a slice of it. Starting ffmpeg for each burst would lag behind the mouse.
+The episode's sound is decoded once in the background after it opens, and every
+burst is a slice of it: a drag can cross minutes in a second, far faster than
+sound could be decoded on demand. (About 3 MB a minute; an 11-minute episode
+takes about five seconds.)
 """
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import numpy as np
@@ -14,8 +17,10 @@ from PySide6.QtMultimedia import QAudioFormat, QAudioSink
 
 RATE = 24_000
 BYTES_PER_MS = RATE * 2 // 1000
-WINDOW_BEFORE_MS = 20_000
-WINDOW_MS = 60_000
+# Very long sources keep only this much, around the playhead.
+WINDOW_MS = 45 * 60_000
+WINDOW_BEFORE_MS = 20 * 60_000
+RESTART_SECONDS = 1.0
 BURST_MS = 90
 FADE_SAMPLES = RATE * 6 // 1000
 
@@ -26,7 +31,9 @@ class ScrubAudio:
         self._process.readyReadStandardOutput.connect(self._read)
         self._source: Path | None = None
         self._window_start_ms = 0
+        self._decode_started = 0.0
         self._samples = bytearray()
+        self.bursts_played = 0
         self._waiting: tuple[int, float] | None = None
         self._sink: QAudioSink | None = None
         self._device = None
@@ -35,15 +42,20 @@ class ScrubAudio:
         self._idle.setInterval(400)
         self._idle.timeout.connect(self.release)
 
-    def play_at(self, source: Path, position_ms: int, volume: float) -> None:
-        position_ms = max(0, int(position_ms))
+    def prepare(self, source: Path, position_ms: int = 0) -> None:
+        """Have the sound around this position ready, decoding it if needed."""
         inside = (
             source == self._source
             and self._window_start_ms <= position_ms
             and position_ms + BURST_MS <= self._window_start_ms + WINDOW_MS
         )
-        if not inside:
+        recent = time.monotonic() - self._decode_started < RESTART_SECONDS
+        if not inside and not (source == self._source and recent):
             self._decode(source, position_ms)
+
+    def play_at(self, source: Path, position_ms: int, volume: float) -> None:
+        position_ms = max(0, int(position_ms))
+        self.prepare(source, position_ms)
         self._waiting = (position_ms, volume)
         self._play_waiting()
 
@@ -72,7 +84,10 @@ class ScrubAudio:
         self._stop_decoding()
         self._samples.clear()
         self._source = source
-        self._window_start_ms = max(0, position_ms - WINDOW_BEFORE_MS)
+        self._decode_started = time.monotonic()
+        self._window_start_ms = (
+            0 if position_ms < WINDOW_MS - WINDOW_BEFORE_MS else position_ms - WINDOW_BEFORE_MS
+        )
         self._process.start(
             "ffmpeg",
             ["-nostdin", "-loglevel", "error", "-ss", f"{self._window_start_ms / 1000:.3f}",
@@ -87,6 +102,8 @@ class ScrubAudio:
     def burst(self, position_ms: int) -> bytes:
         """The samples for one burst, faded at both ends so it does not click."""
         first = (position_ms - self._window_start_ms) * BYTES_PER_MS
+        if first < 0:
+            return b""
         data = bytes(self._samples[first : first + BURST_MS * BYTES_PER_MS])
         if len(data) < BURST_MS * BYTES_PER_MS:
             return b""
@@ -117,3 +134,4 @@ class ScrubAudio:
         # A full buffer means the mouse is ahead of the sound: drop this one.
         if self._device is not None and self._sink.bytesFree() >= len(data):
             self._device.write(data)
+            self.bursts_played += 1

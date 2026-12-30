@@ -38,13 +38,19 @@ GESTURE_FIELDS = {
     "start", "end", "duration", "trim_in", "trim_out", "gain_db", "volume",
     "position_x", "position_y", "scale", "manual_override", "locked",
 }
-# Which clip a plan belongs to is not an edit: trimming moves these on every
-# mouse move, and undoing them would point the plan at a range no longer selected.
+# Which clip a plan belongs to is not part of its content. A trim moves the
+# selection, and is undone together with the selection on screen.
 CONTEXT_KEYS = ("source_video", "selection_start", "selection_end", "edit_id", "version")
 
 
 def _edit_content(plan: dict) -> dict:
     return {key: value for key, value in plan.items() if key not in CONTEXT_KEYS}
+
+
+def _trim(plan: dict) -> tuple | None:
+    if "selection_start" not in plan or "selection_end" not in plan:
+        return None
+    return plan["selection_start"], plan["selection_end"]
 
 
 def _gesture_key(old: dict, new: dict) -> tuple | None:
@@ -409,10 +415,15 @@ class ProjectMixin:
         dragging = bool(getattr(getattr(self, "timeline", None), "dragging_asset_clip", False))
         was_dragging, self._last_history_dragging = self._last_history_dragging, dragging
         old, new = _edit_content(before["plan"]), _edit_content(after["plan"])
-        if old == new and before["cuts"] == after["cuts"]:
+        trimmed = _trim(before["plan"]) != _trim(after["plan"])
+        if old == new and before["cuts"] == after["cuts"] and not trimmed:
             return
         # A drag, a slider or typing saves many times; keep it one undo step.
-        gesture = _gesture_key(old, new) if before["cuts"] == after["cuts"] else None
+        gesture = (
+            _gesture_key(old, new)
+            if before["cuts"] == after["cuts"] and not trimmed
+            else None
+        )
         now = time.monotonic()
         merge = (
             gesture is not None
@@ -451,9 +462,21 @@ class ProjectMixin:
                 plan[key] = current[key]
             else:
                 plan.pop(key, None)
+        trim = _trim(state["plan"])
+        untrim = (
+            trim is not None
+            and trim != _trim(current)
+            and getattr(self, "recap_editor_asset_plan_path", None) is None
+        )
+        if untrim:
+            plan["selection_start"], plan["selection_end"] = trim
         self._restoring_history = True
         try:
             self.editor_asset_plan = plan
+            if untrim:
+                self.start_ms, self.end_ms = (round(seconds * 1000) for seconds in trim)
+                self.timeline.set_selection_range(self.start_ms, self.end_ms)
+                self.update_selection_label()
             self.selected_sfx_clip_id = None
             self.selected_emoji_clip_id = None
             self.selected_timeline_item_kind = None

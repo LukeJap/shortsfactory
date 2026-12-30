@@ -100,6 +100,9 @@ class AIClipHunterMixin:
                 and index == selected_index
             )
 
+            if card.property("selected") == is_selected:
+                continue
+
             card.setProperty(
                 "selected",
                 is_selected,
