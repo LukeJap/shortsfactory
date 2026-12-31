@@ -12,6 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, Signal
 
 import post_file
+import post_words
 
 from ..diagnostics import log
 from ..panels.ready_to_post import ReadyToPost
@@ -20,6 +21,9 @@ from ..panels.ready_to_post import ReadyToPost
 def seconds_text(milliseconds: int) -> str:
     seconds, rest = divmod(int(milliseconds), 1000)
     return f"{seconds // 3600:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}.{rest:03d}"
+
+
+CLOSING_SECONDS = 3
 
 
 class PostWriter(QObject):
@@ -31,6 +35,7 @@ class PostWriter(QObject):
         super().__init__(parent)
         self.busy: set[Path] = set()
         self._turn = threading.Lock()
+        self._threads: list[threading.Thread] = []
 
     def start(self, video: Path, work) -> None:
         self.busy.add(video)
@@ -48,12 +53,21 @@ class PostWriter(QObject):
             except RuntimeError:
                 pass  # the app was closed meanwhile
 
-        threading.Thread(target=run, daemon=True, name="post words").start()
+        thread = threading.Thread(target=run, daemon=True, name="post words")
+        self._threads = [old for old in self._threads if old.is_alive()] + [thread]
+        thread.start()
+
+    def finish(self) -> None:
+        """When the app closes: what is still being written is saved with the
+        clip's own words, without the AI."""
+        for thread in self._threads:
+            thread.join(CLOSING_SECONDS)
 
 
 class PostingMixin:
 
     def init_posting(self):
+        post_words.closing.clear()
         self.post_window = None
         self.new_posts = 0
         self.clip_being_exported = None

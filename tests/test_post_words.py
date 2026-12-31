@@ -157,6 +157,19 @@ def test_changing_the_show_updates_the_description():
     assert "Rugrats" not in post.words.title
 
 
+def test_changing_the_show_keeps_a_description_typed_by_hand():
+    post = post_file.make(_clip(show="Rugrats"))
+    post.words.description = "Mine.\n\nMore of mine.\n\n#shorts #mytag"
+    post_file.change_show(post, "SpongeBob")
+    assert post.words.description == (
+        'Mine.\n\nMore of mine.\n\nFrom SpongeBob, "Great Patty Caper".\n\n'
+        "#shorts #spongebob #mytag"
+    )
+    post.words.description = "Only mine."
+    post_file.change_show(post, "Rugrats")
+    assert post.words.description == "Only mine."
+
+
 def test_an_older_batch_can_still_get_words(tmp_path):
     folder = post_file.BATCHES / "caper_1"
     video = _video(folder, "01_a.mp4")
@@ -277,6 +290,36 @@ def test_write_new_ones_replaces_them(window, monkeypatch):
     assert _wait(lambda: window.post_window.title.isEnabled())
     assert window.post_window.title.text() == "Fresh"
     assert post_file.load(post.path).words.title == "Fresh"
+
+
+def test_another_video_finishing_does_not_move_the_cursor(window):
+    _finished()
+    window.show_ready_to_post()
+    box = window.post_window.description
+    box.setText("Half a sentence ")
+    cursor = box.textCursor()
+    cursor.setPosition(6)
+    box.setTextCursor(cursor)
+    window.note_new_posts(1)
+    assert box.textCursor().position() == 6 and box.text() == "Half a sentence "
+
+
+def test_closing_the_app_still_saves_words_being_written(window, monkeypatch):
+    started = []
+
+    def slow(*_a, **_k):
+        started.append(1)
+        while not post_words.closing.wait(0.05):
+            pass
+        raise OSError("stopped")
+
+    monkeypatch.setattr(post_words, "ask", slow)
+    video = _video(post_file.WORK_DIR / "rendered")
+    window.clip_being_exported = _clip()
+    window.write_post_for_export(video)
+    assert _wait(lambda: started)
+    window.close()
+    assert post_file.load(post_file.beside(video)).words.title
 
 
 def test_a_video_from_before_can_be_typed_for(window):

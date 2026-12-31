@@ -262,9 +262,13 @@ class ReadyToPost(QDialog):
             (self.comment, words.comment),
             (self.show_name, self._post.show if self._post else ""),
         ):
-            box.setText(text)
+            # Left alone when nothing changed, or another video finishing would
+            # move the cursor of someone in the middle of typing.
+            if box.text().strip() != text.strip():
+                box.setText(text)
+                if box is self.title:
+                    box.setCursorPosition(0)
             box.setEnabled(not writing)
-        self.title.setCursorPosition(0)
         self._showing = False
         self._show_ideas(words.other_titles, writing)
         can_write = self._win.can_write_post(video)

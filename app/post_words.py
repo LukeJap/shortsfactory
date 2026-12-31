@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import random
 import re
+import threading
 from dataclasses import dataclass, field
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -275,8 +276,13 @@ def as_title(line: str, facts: ClipFacts) -> str:
 # ------------------------------------------------------------ the AI
 
 
+closing = threading.Event()  # set when the app closes, so nothing starts the AI again
+
+
 def ask(prompt: str, properties: dict, *, longest: int, host: str, model: str,
         seed: int = 7, freedom: float = 0.5) -> dict:
+    if closing.is_set():
+        raise OSError("the app is closing")
     if not ensure_running(host, say=lambda _text: None):
         raise OSError("Ollama isn't running")
     body = {
@@ -429,19 +435,23 @@ Answer with its official name. If you are not certain, answer "unknown"."""
 def hashtags(facts: ClipFacts, about: str) -> list[str]:
     """YouTube shows the first three above the title."""
     tags = ["shorts"]
-    if facts.show:
-        tags.append(re.sub(r"[^a-z0-9]", "", facts.show.lower()))
+    tags.append(show_tag(facts.show)[1:])
     for name in re.findall(r"[A-Z][A-Za-z]{2,}", about):
         if _stem_word(name.lower()) in facts.names and name.lower() not in tags:
             tags.append(name.lower())
     return [f"#{tag}" for tag in tags if tag][:4]
 
 
+def show_tag(show: str, _episode: str = "") -> str:
+    tag = re.sub(r"[^a-z0-9]", "", show.lower())
+    return f"#{tag}" if tag else ""
+
+
+def source_line(show: str, episode: str) -> str:
+    parts = [part for part in (show.strip(), f'"{episode}"' if episode else "") if part]
+    return f"From {', '.join(parts)}." if parts else ""
+
+
 def full_description(about: str, facts: ClipFacts) -> str:
-    source = ""
-    if facts.show or facts.episode:
-        source = "From " + (
-            f'{facts.show}, "{facts.episode}"' if facts.show and facts.episode
-            else facts.show or f'"{facts.episode}"'
-        ) + "."
+    source = source_line(facts.show, facts.episode)
     return "\n\n".join(part for part in (about, source, " ".join(hashtags(facts, about))) if part)

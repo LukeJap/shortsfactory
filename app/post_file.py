@@ -281,11 +281,18 @@ def change_show(post: PostFile, show: str) -> None:
 
     post.words.title = renamed(post.words.title)
     post.words.other_titles = [renamed(title) for title in post.words.other_titles]
-    names = post_words.people_named(" ".join(post.lines))
-    about = post.words.description.split("\n\n")[0]
+    # Only the show's own line and hashtag. The rest may have been typed by hand.
+    text = post.words.description
+    for part in (post_words.source_line, post_words.show_tag):
+        was, now = part(post.show, post.episode), part(show, post.episode)
+        if was and was in text:
+            text = text.replace(was, now)
+        elif now and part is post_words.source_line and "#shorts" in text:
+            text = text.replace("#shorts", f"{now}\n\n#shorts", 1)
+        elif now and "#shorts" in text:
+            text = text.replace("#shorts", f"#shorts {now}", 1)
+    post.words.description = text.strip()
     post.show = show.strip()
-    facts = ClipFacts(post.lines, post.show, post.episode, names)
-    post.words.description = post_words.full_description(about, facts)
     if post.source:
         remember_show(post.source, post.show)
 
