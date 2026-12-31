@@ -1251,6 +1251,7 @@ class ShortsFactoryWindow(
         if self.post_window is not None:
             self.post_window.close()
         self.shutdown_batch_clips()
+        self.stop_background_jobs()
         self.thumbnails.stop()
         self.save_project_now()
         self.player.pause()

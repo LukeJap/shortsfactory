@@ -11,6 +11,8 @@ import time
 from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 
+import batch_launcher
+
 from ..diagnostics import LOG_PATH, diagnostics, log
 
 FAILED_TO_START_EXIT_CODE = -1
@@ -51,6 +53,21 @@ class ReliabilityMixin:
             process.errorOccurred.connect(
                 lambda error, p=process, f=finished, name=label: self._job_error(p, f, name, error)
             )
+
+    def stop_background_jobs(self):
+        """For closing. Qt only stops the program it started, so the FFmpeg that
+        one started would go on making a video nobody is waiting for."""
+        for process in (
+            self.render_process, self.analysis_process, self.transcript_preload_process,
+            self.emoji_preview_process, self.reframe_process, self.music_process,
+            self.sfx_process, self.emoji_generate_process,
+        ):
+            if process.state() == QProcess.ProcessState.NotRunning:
+                continue
+            process.blockSignals(True)  # or stopping it starts the next step
+            if not batch_launcher.kill_process_tree(int(process.processId())):
+                process.kill()
+            process.waitForFinished(3000)
 
     def _job_error(self, process, finished, label: str, error):
         if error != QProcess.ProcessError.FailedToStart:
