@@ -47,6 +47,10 @@ instructions.
 
 ## Running
 
+Double-click **ShortsFactory** on the desktop. If the icon is gone or the folder
+moved, `powershell -ExecutionPolicy Bypass -File tools\make_shortcut.ps1` puts
+it back. The long way, which also shows what the app prints:
+
 ```powershell
 cd Orpheus-FastAPI; .\venv\Scripts\python.exe -u app.py   # separate terminal, only for Recaps
 cd C:\Users\lukej\Desktop\ShortsFactory

@@ -7,7 +7,7 @@ into 1080x1920 9:16 Shorts. Local-first, single user, no hosted backend.
 
 ```powershell
 cd C:\Users\lukej\Desktop\ShortsFactory
-.\.venv\Scripts\python.exe -m app.gui          # launch the app
+.\.venv\Scripts\python.exe -m app.gui          # launch the app (Luke uses the desktop icon: tools/open_app.pyw)
 .\.venv\Scripts\python.exe -m pytest           # full suite (tests/, pythonpath=app)
 .\.venv\Scripts\python.exe -m pytest tests/test_analyze.py -x -q
 ```

@@ -13,11 +13,13 @@ them.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QEvent, QPoint, QProcess, QProcessEnvironment, QSettings, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QApplication, QLineEdit, QMainWindow, QPlainTextEdit, QTextEdit
 
@@ -1268,7 +1270,10 @@ def main() -> int:
     if sys.platform == "win32" and "QT_QPA_PLATFORM" not in os.environ:
         # Windows' own letters get orange and blue edges on solid buttons.
         arguments += ["-platform", "windows:fontengine=freetype"]
+        # Its own name, or the taskbar shows Python's icon.
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ShortsFactory")
     app = QApplication(arguments)
+    app.setWindowIcon(QIcon(str(ROOT / "assets" / "app_icon.ico")))
 
     window = ShortsFactoryWindow()
 
