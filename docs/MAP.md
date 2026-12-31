@@ -44,7 +44,7 @@ Music goes on last (`music_overlay.py`).
 | Flashes, shakes and zooms | `app/visual_fx.py` |
 | The color look on the video | `app/base_video_polish.py`, and `app/preview_colors.py` for the preview |
 | The settings the "Make 10 finished Shorts" button uses | `profiles/signature.json`. It uses these, not the sliders in the window |
-| The narrator | `app/recap_media/orpheus_provider.py` |
+| The narrator | `app/recap_media/orpheus_provider.py`. Starting it is `app/narrator_server.py` |
 | What the app says when a step is left out of a video | `app/render_problems.py` |
 | How the title is placed and kept to one line | `app/persistent_title.py` |
 | How titles, descriptions and pinned comments are written | `app/post_words.py`. The text file beside each video is `app/post_file.py` |
@@ -77,7 +77,7 @@ Music goes on last (`music_overlay.py`).
 - **Cue:** one caption, on screen for a moment.
 - **FFmpeg:** the free program that does the actual video work.
 - **Ollama:** the free program that runs the AI on this computer. The app starts it when it needs it.
-- **Orpheus:** the program that makes the narrator's voice. You start it yourself.
+- **Orpheus:** the program that makes the narrator's voice. The app starts it when it needs it.
 - **Mixin:** a file that holds one feature of the window, such as music. Together they make the window.
 - **Panel:** one area of the window.
 - **Plan:** a small file saying what will be done (cuts, sounds, emoji) before it's done.

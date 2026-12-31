@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import narrator_server
 from editor_asset_plan import (
     clips_of_kind,
     load_editor_asset_plan,
@@ -93,6 +94,7 @@ from recap_media.loader import (
     load_verified_story_map,
 )
 from recap_media.orpheus_provider import (
+    DEFAULT_API,
     DEFAULT_VOICE,
     KNOWN_VOICES,
     OrpheusError,
@@ -1107,6 +1109,26 @@ class RecapMixin:
         self.settings.setValue(RECAP_VOICE, self.recap_voice)
         self.refresh_recap_outdated_notice()
 
+    def _narrator_ready(self, provider) -> bool:
+        """Starts the narrator when it isn't running. Says so when it can't."""
+        # The quick look first: the other one can wait two seconds for no answer.
+        if narrator_server.is_ready(DEFAULT_API) and provider.readiness().get("state") == "online":
+            return True
+        try:
+            run_with_wait_box(
+                self,
+                "Starting the narrator. This takes about half a minute.",
+                lambda say: narrator_server.ensure_running(DEFAULT_API, say),
+                self.append_recap_log,
+            )
+        except (narrator_server.NarratorProblem, OSError) as exc:
+            message = str(exc)
+            self.append_recap_log(f"ERROR: {message}")
+            if isinstance(self, QWidget):
+                show_message(self, QMessageBox.Icon.Warning, "Narrator", message)
+            return False
+        return True
+
     def preview_recap_voice(self):
         """Audition the selected voice without generating or touching any
         real recap narration -- a lightweight, one-off Orpheus call, not
@@ -1114,18 +1136,8 @@ class RecapMixin:
 
         voice = str(self.recap_voice_combo.currentText() or self.recap_voice or DEFAULT_VOICE)
 
-        self.append_recap_log(f"Checking Orpheus for a {voice!r} voice preview...")
         provider = OrpheusProvider()
-        readiness = provider.readiness()
-        if readiness.get("state") != "online":
-            message = (
-                "The narrator's voice server (Orpheus) isn't running. "
-                "Start it, then try again. "
-                f"({readiness.get('message', 'unknown error')})"
-            )
-            self.append_recap_log(f"ERROR: {message}")
-            if isinstance(self, QWidget):
-                show_message(self, QMessageBox.Icon.Warning, "Narrator", message)
+        if not self._narrator_ready(provider):
             return
 
         self.recap_voice_preview_button.setEnabled(False)
@@ -1133,9 +1145,12 @@ class RecapMixin:
         QCoreApplication.processEvents()
 
         try:
-            audio_bytes = provider.synthesize_speech(
-                "This is a preview of the narrator voice.",
-                voice=voice,
+            audio_bytes = run_with_wait_box(
+                self,
+                f"Getting {voice.capitalize()} to say something. The first time is slower.",
+                lambda _say: provider.synthesize_speech(
+                    "This is a preview of the narrator voice.", voice=voice
+                ),
             )
             preview_path = RECAP_DIR / "voice_preview.wav"
             preview_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1304,10 +1319,13 @@ class RecapMixin:
                 )
                 retry_text = tts_text_for_segment(segment)
                 self.append_recap_log(f"Narration {segment_id} retry text: {retry_text}")
+                provider = OrpheusProvider()
+                if not self._narrator_ready(provider):
+                    raise RecapRenderError("The narrator couldn't be started.")
                 retry = self._recap_work(
                     f"Recording narration {segment_id} again.",
                     synthesize_segment,
-                    OrpheusProvider(),
+                    provider,
                     segment_id,
                     retry_text,
                     voice=self.recap_voice,
@@ -1865,20 +1883,8 @@ class RecapMixin:
             voice=self.recap_voice,
             narration_speed=self._recap_audio_settings()["narration_speed"],
         ):
-            self.append_recap_log("Checking Orpheus...")
-            readiness = provider.readiness()
-            if readiness.get("state") != "online":
-                message = (
-                    "The narrator's voice server (Orpheus) isn't running. "
-                    "Start it, then try again. "
-                    f"({readiness.get('message', 'unknown error')})"
-                )
-                self.append_recap_log(f"ERROR: {message}")
-                if isinstance(self, QWidget):
-                    show_message(self, QMessageBox.Icon.Warning, "Recap", message)
+            if not self._narrator_ready(provider):
                 return False
-
-            self.append_recap_log("Orpheus ready.")
         self.generate_recap_voiceover_button.setEnabled(False)
         if hasattr(self, "generate_recap_sequence_button"):
             self.generate_recap_sequence_button.setEnabled(False)
@@ -2120,11 +2126,14 @@ class RecapMixin:
             )
             return
 
+        provider = OrpheusProvider()
+        if not self._narrator_ready(provider):
+            return
+
         self.recap_voiceover_regenerate_button.setEnabled(False)
         self.append_recap_log(f"Regenerating {clip['id']}...")
         QCoreApplication.processEvents()
 
-        provider = OrpheusProvider()
         result = self._recap_work(
             f"Recording narration {clip['id']} again.",
             synthesize_segment,

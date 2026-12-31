@@ -23,6 +23,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QApplication, QLineEdit, QMainWindow, QPlainTextEdit, QTextEdit
 
+import narrator_server
 import ollama_server
 import post_words
 from editor_asset_plan import load_editor_asset_plan
@@ -1254,6 +1255,7 @@ class ShortsFactoryWindow(
         self.scrub_audio.shutdown()
         self.sfx_preview.shutdown()
         post_words.closing.set()
+        narrator_server.stop_if_started()
         ollama_server.stop_if_started()
         self.post_writer.finish()
         self.settings.setValue(WINDOW, self.saveGeometry())
