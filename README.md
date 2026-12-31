@@ -29,8 +29,8 @@ settings) are authoritative and survive regeneration.
   for clip ranking and recap analysis. The app starts it when it's needed. No
   cloud AI calls are made.
 - **[Orpheus-FastAPI](Orpheus-FastAPI/)** running locally on
-  `http://localhost:5005` — used for recap narration TTS. Uses its own
-  virtualenv, separate from the project's.
+  `http://localhost:5005` — used for recap narration TTS. The app starts it when
+  a Recap needs it. Uses its own virtualenv, separate from the project's.
 
 ## Install
 
@@ -47,8 +47,11 @@ instructions.
 
 ## Running
 
+Double-click **ShortsFactory** on the desktop. If the icon is gone or the folder
+moved, `powershell -ExecutionPolicy Bypass -File tools\make_shortcut.ps1` puts
+it back. The long way, which also shows what the app prints:
+
 ```powershell
-cd Orpheus-FastAPI; .\venv\Scripts\python.exe -u app.py   # separate terminal, only for Recaps
 cd C:\Users\lukej\Desktop\ShortsFactory
 .\.venv\Scripts\python.exe -m app.gui
 ```

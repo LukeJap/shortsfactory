@@ -29,6 +29,12 @@ import ollama_server  # noqa: E402
 ollama_server.find_program = lambda: None
 ollama_server.STARTED_FILE = _SANDBOX / "started_ollama.txt"
 
+import narrator_server  # noqa: E402
+
+narrator_server.FOLDER = _SANDBOX / "no narrator"
+narrator_server.STARTED_FILE = _SANDBOX / "started_narrator.txt"
+narrator_server.answers = lambda *_args: True
+
 
 import post_file  # noqa: E402
 import post_words  # noqa: E402

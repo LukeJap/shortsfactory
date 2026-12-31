@@ -7,18 +7,15 @@ into 1080x1920 9:16 Shorts. Local-first, single user, no hosted backend.
 
 ```powershell
 cd C:\Users\lukej\Desktop\ShortsFactory
-.\.venv\Scripts\python.exe -m app.gui          # launch the app
+.\.venv\Scripts\python.exe -m app.gui          # launch the app (Luke uses the desktop icon: tools/open_app.pyw)
 .\.venv\Scripts\python.exe -m pytest           # full suite (tests/, pythonpath=app)
 .\.venv\Scripts\python.exe -m pytest tests/test_analyze.py -x -q
 ```
 
 Ollama (llama3.1:8b, clip ranking + analysis) is started by the app when a step
 needs it and stopped when the window closes, unless it was already running
-(`app/ollama_server.py`). The Recap narrator still has to be started by hand:
-
-```powershell
-cd Orpheus-FastAPI; .\venv\Scripts\python.exe -u app.py   # TTS, http://localhost:5005
-```
+(`app/ollama_server.py`). The Recap narrator works the same way
+(`app/narrator_server.py`, http://localhost:5005, log in `output/logs/narrator.log`).
 
 Use the Orpheus venv for Orpheus, the project `.venv` for everything else.
 
@@ -154,7 +151,7 @@ several debugging sessions.
 
 ```
 Validate Script     binds the script file + artifact context to the episode
-Generate Voiceover  synthesizes narration WAVs   (Orpheus must be running)
+Generate Voiceover  synthesizes narration WAVs   (starts Orpheus itself)
 Generate Recap      assembles the sequence; timings come from the new WAV durations
 Open in Editor      renders the editor base and binds it to the timeline
 Render Final Video  consumes the base; does NOT re-run any of the above
@@ -256,4 +253,4 @@ GUI/media run. Regression sources: `input/s17e9a duct tape dystopia.mp4` (recap)
   load), and check for orphaned `ffmpeg.exe` processes. Suspects: per-preview
   `QMediaPlayer`/`QAudioOutput` instances never released, and program-monitor
   overlay layers accumulating as editor entities grow.
-- Then: base filter + Visual FX parity for Recap, Orpheus auto-start.
+- Then: base filter + Visual FX parity for Recap.
