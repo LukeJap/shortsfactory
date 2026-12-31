@@ -18,6 +18,7 @@ if Path("C:/Windows/Fonts").is_dir():
     os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 
+import pytest  # noqa: E402
 from PySide6 import QtCore  # noqa: E402
 
 _RealSettings = QtCore.QSettings
@@ -48,6 +49,15 @@ class _SandboxSettings(_RealSettings):
 
 
 QtCore.QSettings = _SandboxSettings
+
+
+@pytest.fixture(autouse=True)
+def _throw_away_closed_windows():
+    """deleteLater() only happens while the app itself runs. Without this every
+    test's window stayed, and restyling them all took minutes."""
+    yield
+    if QtCore.QCoreApplication.instance() is not None:
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
 def pytest_unconfigure(config):
