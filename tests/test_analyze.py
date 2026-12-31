@@ -1412,7 +1412,7 @@ def test_candidate_records_title_provenance_for_every_source():
 def _moments(monkeypatch, transcript_windows, scores, clips):
     asked = []
 
-    def scorer(_host, _model, windows, _seed=None):
+    def scorer(_host, _model, windows, _seed=None, _what="length"):
         asked.append([(w.start, w.end) for w in windows])
         out = []
         for w in windows:

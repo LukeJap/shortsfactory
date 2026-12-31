@@ -86,6 +86,7 @@ from .mixins.emoji_preview import EmojiPreviewMixin
 from .mixins.music import MusicMixin
 from .mixins.playback import PlaybackMixin
 from .mixins.persistent_title import PersistentTitleMixin
+from .mixins.posting import PostingMixin
 from .mixins.project import ProjectMixin
 from .mixins.recap import RecapMixin
 from .mixins.reliability import ReliabilityMixin
@@ -109,6 +110,7 @@ class ShortsFactoryWindow(
     EmojiPreviewMixin,
     CaptionPreviewMixin,
     RecapMixin,
+    PostingMixin,
     ProjectMixin,
     ReliabilityMixin,
     WorkspaceMixin,
@@ -696,6 +698,7 @@ class ShortsFactoryWindow(
         self.thumbnails = Thumbnails(self)
         theme.set_look(str(self.settings.value(LOOK, theme.DEFAULT_LOOK)))
         self.init_colors()
+        self.init_posting()
         self.build_ui()
         self.apply_style()
         app = QApplication.instance()
@@ -1238,6 +1241,8 @@ class ShortsFactoryWindow(
 
         if self.color_window is not None:
             self.color_window.close()
+        if self.post_window is not None:
+            self.post_window.close()
         self.shutdown_batch_clips()
         self.thumbnails.stop()
         self.save_project_now()

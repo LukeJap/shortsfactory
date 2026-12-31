@@ -199,6 +199,7 @@ class BatchClipsDialog(QDialog):
     """Modal progress panel: stage label, progress bar, streamed log, Cancel."""
 
     cancel_requested = Signal()
+    posts_requested = Signal()
 
     def __init__(self, parent: QWidget, count: int, out_dir: Path):
         super().__init__(parent)
@@ -229,18 +230,22 @@ class BatchClipsDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.addStretch()
+        self.posts_button = QPushButton("Titles and descriptions")
+        self.posts_button.setObjectName("Primary")
+        self.posts_button.setVisible(False)
+        self.posts_button.clicked.connect(self._show_posts)
         self.open_button = QPushButton("Open folder")
         self.open_button.setVisible(False)
         self.open_button.clicked.connect(self._open_folder)
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.clicked.connect(self._cancel_clicked)
         self.close_button = QPushButton("Close")
-        self.close_button.setObjectName("Primary")
         self.close_button.setVisible(False)
         self.close_button.clicked.connect(self.accept)
         buttons.addWidget(self.open_button)
         buttons.addWidget(self.cancel_button)
         buttons.addWidget(self.close_button)
+        buttons.addWidget(self.posts_button)
         layout.addLayout(buttons)
 
     # -- updates -----------------------------------------------------
@@ -259,6 +264,7 @@ class BatchClipsDialog(QDialog):
         self._running = False
         self.cancel_button.setVisible(False)
         self.close_button.setVisible(True)
+        self.posts_button.setVisible(result.get("ok", 0) > 0)
         self.open_button.setVisible(result.get("status") != "cancelled" or result.get("ok", 0) > 0)
         status = result["status"]
         if status == "completed":
@@ -293,6 +299,10 @@ class BatchClipsDialog(QDialog):
         self.cancel_button.setEnabled(False)
         self.status_label.setText("Stopping and tidying up")
         self.cancel_requested.emit()
+
+    def _show_posts(self) -> None:
+        self.accept()
+        self.posts_requested.emit()
 
     def _open_folder(self) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._out_dir)))
@@ -439,6 +449,7 @@ class BatchClipsMixin:
         self.batch_runner.progress.connect(self.batch_dialog.set_progress)
         self.batch_runner.finished_run.connect(self._batch_finished)
         self.batch_dialog.cancel_requested.connect(self.batch_runner.cancel)
+        self.batch_dialog.posts_requested.connect(self.show_ready_to_post)
 
         if not self.batch_runner.start(self.video_path, transcript, count, out_dir):
             return
@@ -448,6 +459,8 @@ class BatchClipsMixin:
     def _batch_finished(self, result: dict) -> None:
         if self.batch_dialog is not None:
             self.batch_dialog.show_result(result)
+        if result["ok"]:
+            self.note_new_posts(result["ok"])
         if hasattr(self, "render_log"):
             self.render_log.append(
                 f"Make Clips {result['status']}: {result['ok']} rendered, "

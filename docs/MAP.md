@@ -47,6 +47,8 @@ Music goes on last (`music_overlay.py`).
 | The narrator | `app/recap_media/orpheus_provider.py` |
 | What the app says when a step is left out of a video | `app/render_problems.py` |
 | How the title is placed and kept to one line | `app/persistent_title.py` |
+| How titles, descriptions and pinned comments are written | `app/post_words.py`. The text file beside each video is `app/post_file.py` |
+| The "Ready to post" window | `app/gui_app/panels/ready_to_post.py` |
 | Video quality against speed | `app/encode_settings.py` |
 | What the batch window says while it works | `STEP_WORDS` in `tools/batch_shorts.py` |
 | Which AI model is used | `app/ollama_config.py` |

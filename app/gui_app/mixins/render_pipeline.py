@@ -615,6 +615,7 @@ class RenderPipelineMixin:
         )
 
         self.load_render_timeline_overlays()
+        self.write_post_for_export(final_video)
         self.open_final_video(final_video)
         self.write_render_log_snapshot()
 
@@ -763,6 +764,7 @@ class RenderPipelineMixin:
         )
 
         self.save_render_settings()
+        self.remember_clip_for_post()
 
         self.render_log.append(
             f"Edit energy: {self.current_edit_energy()}"

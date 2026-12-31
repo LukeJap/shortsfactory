@@ -68,7 +68,8 @@ class Thumbnails(QObject):
                 [
                     "-v", "error", "-y", "-ss", f"{seconds:.2f}", "-i", str(video),
                     "-frames:v", "1", "-an",
-                    "-vf", f"scale=-2:{HEIGHT},crop={WIDTH}:{HEIGHT}", str(target),
+                    "-vf", f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
+                    f"crop={WIDTH}:{HEIGHT}", str(target),
                 ],
             )
 

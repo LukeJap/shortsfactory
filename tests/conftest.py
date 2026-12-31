@@ -29,6 +29,19 @@ ollama_server.find_program = lambda: None
 ollama_server.STARTED_FILE = _SANDBOX / "started_ollama.txt"
 
 
+import post_file  # noqa: E402
+import post_words  # noqa: E402
+
+
+def _no_ai(*_args, **_kwargs):
+    raise OSError("no AI in tests")
+
+
+# Exports write a title in the background, and list what is in batches/.
+post_words.ask = _no_ai
+post_file.BATCHES = _SANDBOX / "batches"
+
+
 class _SandboxSettings(_RealSettings):
     def __init__(self, *_args, **_kwargs):
         super().__init__(str(_SANDBOX / "settings.ini"), _RealSettings.Format.IniFormat)

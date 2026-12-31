@@ -1772,6 +1772,7 @@ class RecapMixin:
         self.render_log.append("")
         self.render_log.append("AI RECAP EXPORT COMPLETE")
         self.render_log.append(f"Final Recap: {context.final_recap_path}")
+        self.write_post_for_recap(context)
         self.open_final_video(context.final_recap_path)
         self.write_render_log_snapshot()
 

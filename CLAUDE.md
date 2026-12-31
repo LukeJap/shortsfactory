@@ -233,11 +233,14 @@ GUI/media run. Regression sources: `input/s17e9a duct tape dystopia.mp4` (recap)
   - Episode-level transcription is still GUI-only; the runner requires
     `--transcript`. A `tools/transcribe.py` wrapper is the obvious next gap.
 
-- Next on the automation roadmap (`docs/ROADMAP_automation.md`): Phase B
-  (description + pinned comment per clip), Phase C (uploader), Phase D (watch
-  folder). **Apply for the YouTube API compliance audit before starting C** —
-  unaudited projects can only ever upload private videos, and approval takes
-  time.
+- Automation roadmap (`docs/ROADMAP_automation.md`): Phase B is done (title,
+  description and comment to pin, in a `.txt` beside each finished video:
+  `app/post_words.py`, `app/post_file.py`). Next: Phase C (uploader), Phase D
+  (watch folder). No YouTube audit is needed first any more. Never upload or
+  publish anything without Luke's go-ahead.
+  - A Short's title is a line really said in it. The local AI can't tell who is
+    speaking, so its own titles are only offered as alternatives.
+  - Words changed by hand are kept when the same clip is exported again.
 
 - **Editor performance degrades within a long session** — playback gets laggy
   and drops frames after generating several clips or running many previews.

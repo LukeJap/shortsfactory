@@ -53,34 +53,19 @@ real revenue source, an hour with a media lawyer is cheaper than losing it.
 
 ---
 
-## Constraint 1 — the API quota caps you at ~6 uploads/day
+## Limits on uploading (checked on Google's own pages, December 30, 2026)
 
-`videos.insert` costs **1,600 quota units**; the default daily quota for a Google
-Cloud project is **10,000 units**, resetting at midnight Pacific. That is 6
-uploads per day maximum, and that is before any other API call.
+Earlier versions of this file said about 6 uploads a day, and private videos
+only until Google audits the project. Neither is true any more:
 
-A 6-hour cadence is 4 uploads/day. **It fits**, with ~3,600 units of headroom.
-But 6 hours is close to the ceiling — 4-hour cadence (6/day) would consume the
-entire quota with nothing spare, and anything faster is impossible without a
-quota extension, which is requested through the Cloud Console and is not
-guaranteed.
+- **100 uploads a day by default.** Uploads now have an allowance of their own.
+- **No audit needed to publish.** Since November 2, 2026, videos uploaded by a
+  project Google hasn't audited are no longer locked to private.
+- A title can be 100 characters, a description 5,000.
+- No way to pin a comment was found in the API, so pinning stays a click by hand.
 
-Design consequence: build the uploader to read its cadence from config, and to
-refuse to schedule more than 5 uploads in a rolling 24h window rather than
-failing mid-batch on a quota error.
-
-## Constraint 2 — unverified projects can only upload private videos
-
-This is the one that will ambush you if you find it late.
-
-Videos uploaded via `videos.insert` from **API projects created after 28 July
-2020 that have not passed a compliance audit are locked to private**. They cannot
-be made public — not by `publishAt`, not by editing them afterwards in Studio.
-
-So the sequence matters: apply for the API audit **before** building the
-uploader, because approval takes time and everything downstream of it is blocked.
-Until it clears, the pipeline can still upload privately, which is enough to
-develop and test against.
+Pages: developers.google.com/youtube/v3/revision_history,
+/determine_quota_cost and /docs/videos.
 
 ## Scheduling is YouTube's job, not yours
 
@@ -126,14 +111,13 @@ audience segment in the initial algorithmic test.
 
 ### Cadence: 8 hours
 
-| spacing | videos/day | episodes/day | quota/day |
-|---|---|---|---|
-| 6h | 4.0 | 1.33 | 6,400 |
-| **8h** | **3.0** | **1.00** | **4,800** |
-| 12h | 2.0 | 0.67 | 3,200 |
+| spacing | videos/day | episodes/day |
+|---|---|---|
+| 6h | 4.0 | 1.33 |
+| **8h** | **3.0** | **1.00** |
+| 12h | 2.0 | 0.67 |
 
-8h covers exactly 24 hours with three videos: one episode per day, one batch run,
-48% of the 10,000-unit daily quota. The original 6h target assumed one recap per
+8h covers exactly 24 hours with three videos: one episode per day, one batch run. The original 6h target assumed one recap per
 episode; three beats changes the arithmetic.
 
 ### Queue rules
@@ -168,19 +152,23 @@ editor state, and a human approves it. Batch mode has no human. Keep writing tha
 state to disk — it is what lets you open any clip afterwards and see what was
 decided — but stop requiring anyone to look at it.
 
-### Phase B — metadata generation
+### Phase B — titles, descriptions and a comment to pin (done, December 2026)
 
-Title already exists. Add description and pinned comment as one more per-clip
-model call, sharing the titling pass's guards (no generic phrases, grounded in
-the clip). A pinned comment is a good place for the "full episode" framing and a
-question that drives replies.
+Every finished Short and Recap gets a text file beside it with a title, a
+description, a comment to pin and a few other titles. "Ready to post" in the top
+bar shows them, ready to read, change and copy.
 
-Cheap: three short fields, one call per clip, a few seconds each.
+The AI on this PC often mixes up who did what. So a Short's title is a line
+really said in the clip, and the AI's own titles are only offered as others.
+Anything it writes that isn't in the clip is thrown away.
+
+Code: `app/post_words.py` (the words), `app/post_file.py` (the files).
 
 ### Phase C — uploader
 
 OAuth flow, `videos.insert` with `publishAt`, retry on transient failure, and an
-upload log. Gate every run on the rolling-24h quota check. Do the API audit first.
+upload log. The words to send are in the text file
+beside each video.
 
 ### Phase D — the loop
 

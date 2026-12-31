@@ -36,6 +36,7 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -63,6 +64,7 @@ from persistent_title import (  # noqa: E402
     set_persistent_title_transform_on_plan,
 )
 from caption_term_guard import CaptionGuardViolation, check_generated_text  # noqa: E402
+import post_file  # noqa: E402
 
 # Round 7, item 5: the batch folder holds only the finished MP4s -- that is
 # the point of the "Make 10 Clips" button -- so everything else (analyze.log,
@@ -120,6 +122,7 @@ RENDER_SETTINGS_KEYS = (
 )
 
 PERSISTENT_TITLE_MAX_CHARACTERS = 40
+POST_WORDS_WAIT_SECONDS = 120
 
 
 def log(message: str = "") -> None:
@@ -563,6 +566,7 @@ def render_one_clip(
     phash: str,
     used_slugs: set[str],
     quality: str = "",
+    words: Future | None = None,
 ) -> dict[str, Any]:
     title = str(candidate.get("title") or "").strip()
     start = str(candidate.get("start_timestamp") or "").strip()
@@ -715,6 +719,7 @@ def render_one_clip(
         log(f"  FAILED: {entry['error']}")
         return entry
 
+    save_post_words(words, dest_video)
     entry["status"] = "success"
     entry["video"] = str(dest_video)
     write_json(dest_meta, entry)
@@ -725,6 +730,43 @@ def render_one_clip(
     if missing:
         log(f"  Made without {missing}. {clip_log_path.name} says why.")
     return entry
+
+
+# ---------------------------------------------------------------------
+# Words to post them with
+# ---------------------------------------------------------------------
+
+def start_post_words(candidates: list[dict[str, Any]], source: Path, transcript: Path,
+                     run_dir: Path) -> list[Future]:
+    """Writes every clip's title, description and comment while the videos are
+    being made, so they add next to nothing to the wait."""
+    notes = run_dir / "post_words.log"
+
+    def say(text: str) -> None:
+        with notes.open("a", encoding="utf-8") as file:
+            file.write(text + "\n")
+
+    def write(candidate: dict[str, Any]) -> post_file.PostFile:
+        start, end = str(candidate["start_timestamp"]), str(candidate["end_timestamp"])
+        say(f"{start} to {end}")
+        return post_file.make(
+            post_file.clip_from_transcript(source.name, start, end, transcript), say
+        )
+
+    writer = ThreadPoolExecutor(1)
+    waiting = [writer.submit(write, candidate) for candidate in candidates]
+    writer.shutdown(wait=False)
+    return waiting
+
+
+def save_post_words(words: Future | None, video: Path) -> None:
+    """Never costs a finished video: without them it can still be posted."""
+    if words is None:
+        return
+    try:
+        post_file.attach(words.result(timeout=POST_WORDS_WAIT_SECONDS), video)
+    except Exception as exc:  # noqa: BLE001
+        log(f"  Made without a title and description to post it with: {exc!r}")
 
 
 # ---------------------------------------------------------------------
@@ -843,6 +885,8 @@ def main(argv: list[str] | None = None) -> int:
     batch_start = time.monotonic()
     quality = transcript_quality(transcript)
 
+    words = start_post_words(candidates, source, transcript, run_dir)
+
     for index, candidate in enumerate(candidates, start=1):
         results.append(
             render_one_clip(
@@ -856,6 +900,7 @@ def main(argv: list[str] | None = None) -> int:
                 phash,
                 used_slugs,
                 quality=quality,
+                words=words[index - 1],
             )
         )
 
