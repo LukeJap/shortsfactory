@@ -277,7 +277,7 @@ class ReadyToPost(QDialog):
         set_role(self.again_button, "" if self._post else "Primary")
         set_role(self.play_button, "Primary" if self._post else "")
         if writing:
-            note = "Writing the words for this one. It takes a few seconds."
+            note = "Writing the words for this one. It takes about 10 seconds, or up to a minute with a game open."
         elif self._post:
             note = "Read these before you post. The AI can still mix up who did what."
         elif can_write:

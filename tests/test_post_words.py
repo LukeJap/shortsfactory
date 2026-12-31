@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -279,6 +280,23 @@ def test_a_single_export_gets_its_words_with_cuts_and_fixes(window, tmp_path):
     assert saved.lines == ["I can't count that high.", LINES[2]]
     window.show_ready_to_post()
     assert window.post_button.text() == "Ready to post"
+
+
+def test_a_finished_recap_gets_its_words_from_the_script(window):
+    folder = post_file.WORK_DIR / "recap_caper"
+    video = _video(folder, "final_recap.mp4")
+    (folder / "recap_script.json").write_text(
+        json.dumps({"segments": [{"text": "Patrick can't count to three. <chuckle>"}]}),
+        encoding="utf-8",
+    )
+    (folder / "episode_identity.json").write_text(json.dumps({
+        "title": "SpongeBob", "episode_title": "Caper", "query": {"source_filename": "c.mp4"},
+    }), encoding="utf-8")
+    window.write_post_for_recap(SimpleNamespace(root=folder, final_recap_path=video))
+    assert _wait(lambda: not window.post_is_being_written(video))
+    saved = post_file.load(folder / "final_recap.txt")
+    assert (saved.kind, saved.show, saved.episode) == ("Recap", "SpongeBob", "Caper")
+    assert "<" not in "".join(saved.lines) and saved.words.title
 
 
 def test_write_new_ones_replaces_them(window, monkeypatch):
