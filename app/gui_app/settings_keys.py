@@ -35,3 +35,6 @@ RECAP_LAST_SCRIPT_FOLDER = "recap/last_script_folder"
 LOOK = "look/mode"
 COLORS = "look/colors"  # his own colours on top of the look, as JSON
 WINDOW = "look/window"
+UPLOAD_ON_SCHEDULE = "upload/on_schedule"
+UPLOAD_HOURS = "upload/hours_between"
+UPLOAD_FOR_KIDS = "upload/made_for_kids"

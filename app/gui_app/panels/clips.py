@@ -33,6 +33,9 @@ class ClipCard(QPushButton):
         self.setText(f"{title}\n{times}\n{score}")  # for screen readers
         self.update()
 
+    def picture(self) -> QPixmap:
+        return self._picture
+
     def set_picture(self, picture: QPixmap) -> None:
         self._picture = picture
         self.update()

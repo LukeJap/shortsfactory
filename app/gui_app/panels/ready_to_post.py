@@ -27,15 +27,18 @@ from PySide6.QtWidgets import (
 )
 
 import post_file
+import youtube_upload
 from post_words import TITLE_MAX_CHARS
 
 from .clips import ClipCard
 from .common import button, column, label, line, page, row, set_role
+from .upload import upload_words
 
 LIST_WIDTH = 380
 MOST_SHOWN = 60
 SAVE_AFTER_MS = 500
 COPIED_MS = 1400
+LATER = "Changes made here now don't reach YouTube. Once it's public, copy the comment and pin it there."
 
 
 def when(moment: datetime, now: datetime | None = None) -> str:
@@ -147,8 +150,9 @@ class ReadyToPost(QDialog):
             "Write new ones", "", self._write_again,
             "Has the AI write another title, description and comment.",
         )
-        self.folder_button = button("Open its folder", "", self._open_folder)
-        self.play_button = button("Play the video", "Primary", self._play)
+        self.folder_button = button("Open its folder", "Link", self._open_folder)
+        self.play_button = button("Play the video", "", self._play)
+        self.upload_button = button("Upload to YouTube", "Primary", self._upload)
 
         body, layout = page()
         layout.setSpacing(22)
@@ -179,7 +183,7 @@ class ReadyToPost(QDialog):
             column(
                 body, line(),
                 row(
-                    self.again_button, None, self.folder_button, self.play_button,
+                    self.again_button, None, self.folder_button, self.play_button, self.upload_button,
                     margins=(28, 14, 28, 14),
                 ),
             )
@@ -237,7 +241,8 @@ class ReadyToPost(QDialog):
         title = title or video.stem.replace("_", " ")
         made = when(datetime.fromtimestamp(video.stat().st_mtime))
         recap = "Recap, " if video.name == "final_recap.mp4" else ""
-        card.set_clip(title, recap + (made[0].lower() + made[1:] if recap else made), "")
+        made = recap + (made[0].lower() + made[1:] if recap else made)
+        card.set_clip(title, upload_words(self._win.upload_of(video)) or made, "")
 
     def choose(self, number: int) -> None:
         self.save_now()
@@ -275,7 +280,11 @@ class ReadyToPost(QDialog):
         self.again_button.setEnabled(can_write and not writing)
         self.again_button.setText("Write new ones" if self._post else "Write them for me")
         set_role(self.again_button, "" if self._post else "Primary")
-        set_role(self.play_button, "Primary" if self._post else "")
+        set_role(self.upload_button, "Primary" if self._post else "")
+        saved = self._win.upload_of(video)
+        there = upload_words(saved)
+        self.upload_button.setText("Open on YouTube" if there and saved.get("video_id") and saved.get("seen") != "gone"
+            else "Upload to YouTube")
         if writing:
             note = "Writing the words for this one. It takes about 10 seconds, or up to a minute with a game open."
         elif self._post:
@@ -284,6 +293,8 @@ class ReadyToPost(QDialog):
             note = "This one was made before ShortsFactory wrote titles and descriptions."
         else:
             note = "There's nothing saved about what is said in this one, so type your own."
+        if there and not writing:
+            note = f"{there}. {(saved or {}).get('warning') or LATER}" if saved.get("video_id") else f"{there}."
         self.note.setText(note)
 
     def _show_ideas(self, titles: list[str], writing: bool) -> None:
@@ -370,6 +381,26 @@ class ReadyToPost(QDialog):
         self.save_now()
         self._win.write_post_again(self._video, self._post)
         self.show_words()
+
+    # ------------------------------------------------- YouTube
+
+    def show_uploads(self) -> None:
+        """Something changed on YouTube's side."""
+        for card, video in zip(self.cards, self._videos):
+            picture = card.picture()
+            self._name_card(card, video)
+            card.set_picture(picture)
+        if self._video is not None:
+            self.save_now()
+            self.show_words()
+
+    def _upload(self) -> None:
+        self.save_now()
+        saved = self._win.upload_of(self._video) or {}
+        if saved.get("video_id") and saved.get("seen") != "gone":
+            QDesktopServices.openUrl(QUrl(youtube_upload.page_of(saved["video_id"])))
+        else:
+            self._win.show_upload(self._video)
 
     # ------------------------------------------------- the video itself
 

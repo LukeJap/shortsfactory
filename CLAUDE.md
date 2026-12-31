@@ -235,9 +235,14 @@ GUI/media run. Regression sources: `input/s17e9a duct tape dystopia.mp4` (recap)
 
 - Automation roadmap (`docs/ROADMAP_automation.md`): Phase B is done (title,
   description and comment to pin, in a `.txt` beside each finished video:
-  `app/post_words.py`, `app/post_file.py`). Next: Phase C (uploader), Phase D
-  (watch folder). No YouTube audit is needed first any more. Never upload or
+  `app/post_words.py`, `app/post_file.py`). Phase C (uploader) is built but not
+  yet tried on the real YouTube. Next: Phase D (watch folder). Never upload or
   publish anything without Luke's go-ahead.
+  - Every upload says `privacyStatus: private` out loud: YouTube makes a video
+    public when it's missing, and also at once when `publishAt` has passed.
+  - What was sent is in `output/youtube/uploads.json`, by the file's contents.
+    A video that may have arrived is never sent again without asking.
+  - Tests talk to `tests/pretend_youtube.py`; `conftest.py` blocks the real one.
   - A Short's title is a line really said in it. The local AI can't tell who is
     speaking, so its own titles are only offered as alternatives. Lines with a
     word Whisper wasn't sure of (below 0.6) come last, as it may be misheard.

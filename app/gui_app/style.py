@@ -113,7 +113,7 @@ QPushButton#Segment:checked { background: $main; color: $on_main; }
 QPushButton#Segment:focus { border-color: $ink; }
 
 /* ---- fields ---- */
-QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {
+QLineEdit, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QComboBox, QPlainTextEdit, QTextEdit {
     background: $well;
     border: 2px solid $well;
     border-radius: 0;
@@ -123,11 +123,12 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {
     selection-background-color: $main;
     selection-color: $on_main;
 }
-QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus,
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateTimeEdit:focus, QComboBox:focus,
 QPlainTextEdit:focus, QTextEdit:focus { border-color: $main; }
 QLineEdit#TitleField { font-size: 18px; padding: 9px 14px; }
 QTextEdit#Log, QPlainTextEdit#Log { font-family: Consolas; font-size: 13px; font-weight: 400; }
 QSpinBox::up-button, QSpinBox::down-button,
+QDateTimeEdit::up-button, QDateTimeEdit::down-button,
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0; border: none; }
 QComboBox::drop-down { width: 30px; border: none; }
 QComboBox::down-arrow { image: url("$arrow"); width: 12px; height: 8px; }
@@ -138,6 +139,10 @@ QComboBox QAbstractItemView {
 QComboBox QAbstractItemView::item { min-height: 32px; padding: 0 10px; }
 
 QCheckBox { background: transparent; spacing: 10px; }
+QCheckBox::indicator { width: 18px; height: 18px; border: 2px solid $soft; background: transparent; }
+QCheckBox::indicator:hover, QCheckBox::indicator:focus { border-color: $ink; }
+QCheckBox::indicator:checked { border-color: $main; background: $main; }
+QCheckBox::indicator:disabled { border-color: $track; }
 
 /* ---- lists and scrolling ---- */
 QListWidget { background: transparent; border: none; outline: none; }

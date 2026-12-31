@@ -89,6 +89,7 @@ from .mixins.playback import PlaybackMixin
 from .mixins.persistent_title import PersistentTitleMixin
 from .mixins.posting import PostingMixin
 from .mixins.project import ProjectMixin
+from .mixins.uploading import UploadingMixin
 from .mixins.recap import RecapMixin
 from .mixins.reliability import ReliabilityMixin
 from .mixins.render_pipeline import RenderPipelineMixin
@@ -114,6 +115,7 @@ class ShortsFactoryWindow(
     PostingMixin,
     ProjectMixin,
     ReliabilityMixin,
+    UploadingMixin,
     WorkspaceMixin,
 ):
 
@@ -700,6 +702,7 @@ class ShortsFactoryWindow(
         theme.set_look(str(self.settings.value(LOOK, theme.DEFAULT_LOOK)))
         self.init_colors()
         self.init_posting()
+        self.init_uploading()
         self.build_ui()
         self.apply_style()
         app = QApplication.instance()
@@ -1254,6 +1257,7 @@ class ShortsFactoryWindow(
         post_words.closing.set()
         ollama_server.stop_if_started()
         self.post_writer.finish()
+        self.youtube.close()
         self.settings.setValue(WINDOW, self.saveGeometry())
         super().closeEvent(
             event

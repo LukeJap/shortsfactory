@@ -43,6 +43,21 @@ post_words.ask = _no_ai
 post_file.BATCHES = _SANDBOX / "batches"
 
 
+import youtube_account  # noqa: E402
+
+_real_send = youtube_account.send
+
+
+def _only_this_pc(method, url, **more):
+    """No test may ever reach the real Google or YouTube."""
+    if not url.startswith("http://127.0.0.1:"):
+        raise AssertionError(f"a test tried to reach {url.split('?')[0]}")
+    return _real_send(method, url, **more)
+
+
+youtube_account.send = _only_this_pc
+
+
 class _SandboxSettings(_RealSettings):
     def __init__(self, *_args, **_kwargs):
         super().__init__(str(_SANDBOX / "settings.ini"), _RealSettings.Format.IniFormat)

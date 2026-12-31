@@ -77,8 +77,9 @@ every six hours, and your PC does not need to be awake when each video goes live
 One batch run uploads four videos with `publishAt` at +6h, +12h, +18h, +24h, and
 the machine can then sleep. No drafts, no manual step in Studio.
 
-OAuth scope: `https://www.googleapis.com/auth/youtube.upload` — the narrowest one
-that works. The refresh token is stored locally; treat it like a password.
+OAuth scopes: `youtube.upload`, and `youtube.readonly` to show which channel it
+is and whether a video was refused. The sign-in is kept locked to this Windows
+account (`app/secret_box.py`).
 
 ---
 
@@ -165,11 +166,12 @@ Anything it writes that isn't in the clip is thrown away.
 
 Code: `app/post_words.py` (the words), `app/post_file.py` (the files).
 
-### Phase C — uploader
+### Phase C — uploader (built December 2026, not yet tried on the real YouTube)
 
-OAuth flow, `videos.insert` with `publishAt`, retry on transient failure, and an
-upload log. The words to send are in the text file
-beside each video.
+The "Upload to YouTube" window: pick videos, a first time and the hours between
+them. Left out on purpose: tags, thumbnails, commenting, changing or deleting
+what is there, and choosing which episode's videos to mix. The words sent are in
+the text file beside each video.
 
 ### Phase D — the loop
 

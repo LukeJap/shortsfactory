@@ -49,6 +49,9 @@ Music goes on last (`music_overlay.py`).
 | How the title is placed and kept to one line | `app/persistent_title.py` |
 | How titles, descriptions and pinned comments are written | `app/post_words.py`. The text file beside each video is `app/post_file.py` |
 | The "Ready to post" window | `app/gui_app/panels/ready_to_post.py` |
+| The "Upload to YouTube" window | `app/gui_app/panels/upload.py` |
+| How videos are sent and scheduled | `app/youtube_upload.py`. Signing in is `app/youtube_account.py` |
+| The steps for connecting YouTube | `docs/youtube_setup.md` (the app shows this same file) |
 | Video quality against speed | `app/encode_settings.py` |
 | What the batch window says while it works | `STEP_WORDS` in `tools/batch_shorts.py` |
 | Which AI model is used | `app/ollama_config.py` |
