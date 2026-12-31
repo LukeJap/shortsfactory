@@ -1,5 +1,4 @@
 import sys
-from pathlib import Path
 
 import render
 
@@ -14,31 +13,19 @@ def test_resolve_source_video_resolves_relative_path_against_root():
     assert result == render.ROOT / "videos" / "foo.mp4"
 
 
-def test_component_target_for_no_collision(tmp_path, monkeypatch):
-    monkeypatch.setattr(render, "COMPONENTS_DIR", tmp_path)
+def test_only_the_last_short_s_in_between_videos_are_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(render, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(render, "COMPONENTS_DIR", tmp_path / "_components")
+    monkeypatch.setattr(render, "CAPTION_OUTPUT_PATH", tmp_path / "short1_captioned.mp4")
 
-    target = render.component_target_for(Path("/somewhere/short1_base.mp4"))
+    for short in (b"first", b"second"):
+        (tmp_path / "short1_base.mp4").write_bytes(short)
+        (tmp_path / "short1_captioned.mp4").write_bytes(short)
+        render.organize_rendered_output()
 
-    assert target == tmp_path / "short1_base.mp4"
-
-
-def test_component_target_for_avoids_collision(tmp_path, monkeypatch):
-    monkeypatch.setattr(render, "COMPONENTS_DIR", tmp_path)
-    (tmp_path / "short1_base.mp4").write_bytes(b"existing file")
-
-    target = render.component_target_for(Path("/somewhere/short1_base.mp4"))
-
-    assert target == tmp_path / "short1_base_2.mp4"
-
-
-def test_component_target_for_avoids_multiple_collisions(tmp_path, monkeypatch):
-    monkeypatch.setattr(render, "COMPONENTS_DIR", tmp_path)
-    (tmp_path / "short1_base.mp4").write_bytes(b"existing file")
-    (tmp_path / "short1_base_2.mp4").write_bytes(b"existing file")
-
-    target = render.component_target_for(Path("/somewhere/short1_base.mp4"))
-
-    assert target == tmp_path / "short1_base_3.mp4"
+    assert [path.name for path in (tmp_path / "_components").iterdir()] == ["short1_base.mp4"]
+    assert (tmp_path / "_components" / "short1_base.mp4").read_bytes() == b"second"
+    assert (tmp_path / "short1_captioned.mp4").read_bytes() == b"second"
 
 
 def test_python_executable_returns_current_interpreter_when_it_exists(monkeypatch):

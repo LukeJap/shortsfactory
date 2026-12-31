@@ -380,31 +380,6 @@ def write_semantic_fallback_plan(
     )
 
 
-def component_target_for(
-    path: Path,
-) -> Path:
-
-    target = COMPONENTS_DIR / path.name
-
-    if not target.exists():
-        return target
-
-    stem = path.stem
-    suffix = path.suffix
-
-    for index in range(
-        2,
-        1000,
-    ):
-
-        candidate = COMPONENTS_DIR / f"{stem}_{index}{suffix}"
-
-        if not candidate.exists():
-            return candidate
-
-    return COMPONENTS_DIR / f"{stem}_old{suffix}"
-
-
 def move_component_with_retry(
     path: Path,
     target: Path,
@@ -480,9 +455,9 @@ def organize_rendered_output() -> None:
         if is_archived_clip_name(path.name):
             continue
 
-        target = component_target_for(
-            path
-        )
+        # These are only good for finding out what went wrong, so the last
+        # Short's replace the ones before. A set is over 100 MB.
+        target = COMPONENTS_DIR / path.name
 
         if move_component_with_retry(
             path,

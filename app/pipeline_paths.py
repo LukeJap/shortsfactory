@@ -7,9 +7,7 @@ the tree, combined_edit_plan.json had 5 -- so a rename or relocation of any
 one of these files meant hunting down every redefinition by hand.
 
 Scoped to plan/state JSON (and the one .ass caption file) only, not video
-output paths (short1_base.mp4 etc.), which already have more complex
-placement logic (see render.py's component_target_for()) better left
-alone.
+output paths (short1_base.mp4 etc.). The steps that make those name them.
 """
 
 from __future__ import annotations
