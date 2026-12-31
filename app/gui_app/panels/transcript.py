@@ -66,11 +66,7 @@ class TranscriptWindow(QDialog):
 
     def open_for(self, source: str = "") -> None:
         """Every episode with a finished video, and the one that is open."""
-        self._posts = [
-            post for video in post_file.finished_videos()
-            if (post := post_file.load(post_file.beside(video))) and post.source
-            and post.kind != post_file.RECAP
-        ]
+        self._read_posts()
         is_open = self._win.video_path.name if self._win.video_path else ""
         names = {name.lower(): name for name in (source, is_open, *(p.source for p in self._posts)) if name}
         self.episode.clear()
@@ -82,6 +78,13 @@ class TranscriptWindow(QDialog):
         self.raise_()
         self.activateWindow()
         self.text.setFocus()
+
+    def _read_posts(self) -> None:
+        self._posts = [
+            post for video in post_file.finished_videos()
+            if (post := post_file.load(post_file.beside(video))) and post.source
+            and post.kind != post_file.RECAP
+        ]
 
     # ------------------------------------------------- what is in the box
 
@@ -129,6 +132,10 @@ class TranscriptWindow(QDialog):
         self.note.setText(words)
 
     def _save(self) -> None:
+        # Something may have been typed in "Ready to post" while this was open.
+        if self._win.post_window is not None:
+            self._win.post_window.save_now()
+        self._read_posts()
         waiting = self._waiting()
         try:
             episode_transcript.save(self._source(), self.text.toPlainText())

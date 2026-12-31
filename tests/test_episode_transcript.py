@@ -148,3 +148,16 @@ def test_removing_it_goes_back_to_none(window):  # noqa: F811
     window.transcript_window.remove_button.click()
     assert episode_transcript.load("gone.mp4") == ""
     assert not window.transcript_window.remove_button.isVisible()
+
+
+def test_a_title_typed_while_it_is_open_is_kept(window, monkeypatch):  # noqa: F811
+    made = _finished("short1.mp4", "typed.mp4", HEARD)
+    monkeypatch.setattr(post_words, "write", lambda *_a, **_k: post_words.PostWords("From the AI"))
+    window.show_ready_to_post()
+    window.show_transcript("typed.mp4")
+    window.transcript_window.text.setPlainText(PAGE)
+    window.post_window.title.setText("Typed just now")
+    window.post_window._typed()  # not saved yet: that waits for a pause in typing
+    window.transcript_window.save_button.click()
+    assert _wait(lambda: not window.post_writer.busy)
+    assert post_file.load(made.path).words.title == "Typed just now"
