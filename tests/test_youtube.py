@@ -180,6 +180,38 @@ def test_a_new_export_under_the_same_name_is_another_video(youtube, account, rec
     assert len(youtube.videos) == 2
 
 
+def test_a_deleted_video_can_go_up_again(youtube, account, records, video):
+    yu.upload(account, job(video), records)
+    kept = youtube.videos.pop("video1")
+    yu.look_again(account, records)
+    youtube.videos["video1"] = kept  # it was only slow to be listed
+    with pytest.raises(ya.YouTubeProblem, match="already on YouTube"):
+        yu.upload(account, job(video), records)
+    youtube.videos.clear()
+    yu.upload(account, job(video), records)
+    assert len(youtube.videos) == 1
+
+
+def test_no_second_upload_when_youtube_wont_say_if_it_arrived(youtube, account, records, video):
+    account.key()
+    youtube.trouble = ["", "", "", "lost answer", "403"]
+    with pytest.raises(ya.YouTubeProblem):
+        yu.upload(account, job(video), records)
+    yu.upload(account, job(video), records)
+    assert len(youtube.videos) == 1
+
+
+def test_a_file_exported_again_while_uploading_is_not_mixed(youtube, account, records, video):
+    with pytest.raises(ya.YouTubeProblem, match="exported again"):
+        yu.upload(account, job(video), records,
+                  progress=lambda part: video.write_bytes(b"new" * 500_000) if part > 0.3 else None)
+    assert not youtube.videos
+    asked = job(video, file=yu.looks(video))
+    video.write_bytes(b"newer" * 100)
+    with pytest.raises(ya.YouTubeProblem, match="exported again"):
+        yu.upload(account, asked, records)
+
+
 # --------------------------------------------------------- publish times
 
 
@@ -518,6 +550,92 @@ def test_connecting_and_leaving(window, youtube, monkeypatch):
     assert upload.connect_button.text() == "Cancel"
     assert wait_for(lambda: not window.youtube.doing)
     assert upload.channel.text() == "Goes to Test Channel"
+
+
+def test_a_stopped_schedule_carries_on_with_its_own_times(window, youtube, monkeypatch):
+    upload = open_upload(window)
+    upload.kids.setCurrentIndex(1)
+    upload.schedule.setChecked(True)
+    upload._tick_batch()
+    planned = [each.state.text() for each in upload.rows]
+    real = youtube._piece
+
+    def stop_in_the_second(ask, name, data, what):
+        real(ask, name, data, what)
+        if name == "s2":
+            window.youtube.stop.set()
+
+    monkeypatch.setattr(youtube, "_piece", stop_in_the_second)
+    upload._go()
+    assert wait_for(lambda: not window.youtube.doing)
+    assert len(youtube.videos) == 1
+    assert upload.rows[1].state.text() == f"Not sent, {planned[1]}"
+    assert upload.rows[2].state.text() == planned[2]
+    monkeypatch.setattr(youtube, "_piece", real)
+    upload._go()
+    assert wait_for(lambda: len(youtube.videos) == 3 and not window.youtube.doing)
+    assert len(youtube.sessions) == 3  # the second one carried on, not started again
+    assert [each.state.text() for each in upload.rows] == [f"Goes public {at}" for at in planned]
+
+
+def test_deleting_one_in_studio_lets_it_be_sent_again(window, youtube):
+    upload = open_upload(window)
+    upload.kids.setCurrentIndex(1)
+    upload._go()
+    assert wait_for(lambda: youtube.videos and not window.youtube.doing)
+    youtube.videos.clear()
+    upload = open_upload_again(window)
+    assert upload.rows[0].state.text() == "Deleted from YouTube"
+    assert upload.go_button.isEnabled()
+    upload._go()
+    assert wait_for(lambda: youtube.videos and not window.youtube.doing)
+
+
+def open_upload_again(win):
+    win.show_upload(win.post_window._video)
+    assert wait_for(lambda: not win.youtube.doing)
+    win.upload_window.rows[0].check.setChecked(True)
+    return win.upload_window
+
+
+def test_scrolling_past_never_changes_an_answer(window):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+
+    upload = open_upload(window)
+    upload.kids.setCurrentIndex(1)
+    upload.schedule.setChecked(True)
+    before = upload.first.dateTime()
+    for box in (upload.kids, upload.first, upload.first.lineEdit(), upload.hours.slider):
+        for turn in (120, -120, -120):
+            middle = QPointF(box.rect().center())
+            QApplication.sendEvent(box, QWheelEvent(
+                middle, box.mapToGlobal(middle), QPoint(), QPoint(0, turn),
+                Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase, False,
+            ))
+    assert upload.kids.currentIndex() == 1 and upload.first.dateTime() == before
+    assert upload.hours.value() == 8
+
+
+def test_an_ended_sign_in_offers_to_sign_in_again(window, youtube, monkeypatch):
+    upload = open_upload(window)
+    upload.kids.setCurrentIndex(1)
+    assert upload.note.text() == "To Test Channel, not made for kids."
+    youtube.key_works = False
+    window.youtube_account._key = ""
+    upload._go()
+    assert wait_for(lambda: not window.youtube.doing)
+    assert upload.connect_button.text() == "Sign in again" and not upload.go_button.isEnabled()
+    youtube.key_works = True
+    real = ya.sign_in
+    monkeypatch.setattr(
+        ya, "sign_in", lambda client, cancelled: real(client, cancelled, browser(youtube))
+    )
+    upload._connect()
+    assert wait_for(lambda: not window.youtube.doing)
+    assert upload.go_button.isEnabled() and not upload.connect_button.isVisible()
 
 
 def test_the_setup_steps_open(window):

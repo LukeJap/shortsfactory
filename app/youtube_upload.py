@@ -38,6 +38,7 @@ class Job:
     description: str
     made_for_kids: bool
     publish_at: datetime | None = None  # None stays private
+    file: list | None = None  # looks(video) when these words were chosen for it
 
 
 class TooLate(YouTubeProblem):
@@ -66,7 +67,7 @@ class Records:
     def of(self, video: Path, channel_id: str) -> dict | None:
         """Quick, for lists: goes by the file's name, size and date."""
         try:
-            now = _looks(video)
+            now = looks(video)
         except OSError:
             return None
         with self._lock:
@@ -105,7 +106,8 @@ class Records:
             }
 
 
-def _looks(video: Path) -> list:
+def looks(video: Path) -> list:
+    """Changes when the file is written again."""
     about = Path(video).stat()
     return [str(Path(video).resolve()), about.st_size, about.st_mtime_ns]
 
@@ -146,10 +148,15 @@ def body_of(job: Job) -> dict:
     }
 
 
-def publish_times(first: datetime, hours: float, count: int) -> list[datetime]:
-    """Real hours apart, also across the night the clocks change."""
-    start = first.astimezone(timezone.utc)
-    return [start + timedelta(hours=hours * number) for number in range(count)]
+def publish_times(first: datetime, hours: float, count: int, taken=()) -> list[datetime]:
+    """Real hours apart, also across the night the clocks change. A time another
+    video already has is skipped, so finishing a stopped batch fits in with it."""
+    at, times = first.astimezone(timezone.utc), []
+    while len(times) < count:
+        if at not in taken:
+            times.append(at)
+        at += timedelta(hours=hours)
+    return times
 
 
 # ------------------------------------------------------------- sending
@@ -165,6 +172,8 @@ class _Upload:
     def __init__(self, account, job, records, progress, stop):
         self.account, self.job, self.records = account, job, records
         self.progress, self.stop = progress, stop
+        self.file = job.file or looks(job.video)
+        self._check_file()
         self.size = job.video.stat().st_size
         self.name = name_of(job.video, account.channel_id)
         self.body = body_of(job)
@@ -177,7 +186,11 @@ class _Upload:
             raise YouTubeProblem("The video file is empty.")
         saved = self.records.get(self.name)
         if saved and saved["state"] == DONE:
-            raise YouTubeProblem("This video is already on YouTube.")
+            # Asked again, because a brand new one may not have been listed yet.
+            if saved.get("seen") != "gone" or self._is_there(saved):
+                raise YouTubeProblem("This video is already on YouTube.")
+            self.records.put(self.name, None)
+            saved = None
         if saved and saved["state"] == UNSURE:
             raise YouTubeProblem(UNSURE_WORDS)
         session, sent = "", 0
@@ -190,6 +203,21 @@ class _Upload:
             session, saved = self._start()
             sent = 0
         return self._send(session, sent, saved)
+
+    def _check_file(self) -> None:
+        if looks(self.job.video) != self.file:
+            raise YouTubeProblem(
+                "This video was exported again in the meantime, so it wasn't sent. "
+                "Check its title and try again."
+            )
+
+    def _is_there(self, saved: dict) -> bool:
+        answer = self._again_until_answered(lambda: self.account.request(
+            "GET", VIDEOS, params={"part": "status", "id": saved["video_id"]}
+        ))
+        if answer.status_code != 200:
+            raise problem_from(answer)
+        return bool(answer.json().get("items"))
 
     def _check_time(self, margin: timedelta) -> None:
         at = self.job.publish_at
@@ -233,7 +261,7 @@ class _Upload:
         if not _is_googles(session):  # the sign-in goes along with every piece
             raise YouTubeProblem("YouTube gave an answer this app doesn't understand.", stop=True)
         saved = {
-            "state": SENDING, "file": _looks(self.job.video), "title": self.body["snippet"]["title"],
+            "state": SENDING, "file": looks(self.job.video), "title": self.body["snippet"]["title"],
             "channel_id": self.account.channel_id, "channel": self.account.channel,
             "publish_at": self.body["status"].get("publishAt", ""),
             "body": self.body, "session": secret_box.lock(session), "all_sent": False,
@@ -248,6 +276,7 @@ class _Upload:
                 self.progress(sent / self.size)
                 if self.stop.is_set():
                     raise Stopped()
+                self._check_file()
                 handle.seek(sent)
                 piece = handle.read(PIECE)
                 if sent + len(piece) >= self.size:
@@ -277,8 +306,10 @@ class _Upload:
                     self.records.put(self.name, None)
                     raise YouTubeProblem("YouTube dropped this upload. Try it again.")
                 if answer.status_code != 308:
-                    # Refused, so there is no video. Next time starts clean.
-                    self.records.put(self.name, None)
+                    # Refused, so there is no video and next time starts clean.
+                    # But not when it only refused to say whether it all arrived.
+                    if not (lost and saved["all_sent"]):
+                        self.records.put(self.name, None)
                     raise problem_from(answer)
                 now_there = _received(answer)
                 if now_there > sent:

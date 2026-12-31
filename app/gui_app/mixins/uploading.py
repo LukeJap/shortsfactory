@@ -31,6 +31,7 @@ class YouTubeWorker(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.doing = ""
+        self.sign_in_ended = False
         self.stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -46,6 +47,7 @@ class YouTubeWorker(QObject):
                 result = work(self.stop)
             except YouTubeProblem as exc:
                 problem = str(exc)
+                self.sign_in_ended = self.sign_in_ended or exc.sign_in
             except Exception as exc:
                 log.exception("YouTube: %s failed", name)
                 problem = f"Something went wrong ({type(exc).__name__})."
@@ -64,20 +66,20 @@ class YouTubeWorker(QObject):
     def send_all(self, account, jobs, records, stop) -> None:
         for job in jobs:
             video = str(job.video)
-            saved, problem, give_up = None, "", False
+            saved, problem, give_up = None, "", None
             try:
                 saved = youtube_upload.upload(
                     account, job, records, stop=stop,
                     progress=lambda part, video=video: self._tell(self.progress, video, part),
                 )
             except YouTubeProblem as exc:
-                problem, give_up = str(exc), exc.stop
+                problem, give_up = str(exc), exc if exc.stop else None
             except OSError as exc:
                 log.exception("YouTube: an upload failed")
                 problem = f"The video couldn't be read ({type(exc).__name__})."
             self._tell(self.sent, video, saved, problem)
-            if give_up:
-                raise YouTubeProblem(problem)
+            if give_up is not None:
+                raise give_up
 
     def close(self) -> None:
         """When the app closes. A half-sent video carries on next time."""
@@ -153,6 +155,7 @@ class UploadingMixin:
             try:
                 result.save()
                 self.youtube_account = result
+                self.youtube.sign_in_ended = False
             except OSError as exc:
                 problem = f"The sign-in couldn't be saved: {exc}"
         if self.upload_window is not None:

@@ -79,6 +79,18 @@ def upload_words(saved: dict | None) -> str:
     return "Unlisted on YouTube" if seen == "unlisted" else "Private on YouTube"
 
 
+class _DateBox(QDateTimeEdit):
+    """Never changes because the page was scrolled past it."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class _Choice(QComboBox):
+    def wheelEvent(self, event):
+        event.ignore()
+
+
 class _Video(QWidget):
     """One line of the list."""
 
@@ -121,13 +133,13 @@ class UploadWindow(QDialog):
         settings = win.settings
         self.schedule = Switch("Publish them on a schedule")
         self.schedule.setChecked(settings.value(UPLOAD_ON_SCHEDULE, False, type=bool))
-        self.first = QDateTimeEdit()
+        self.first = _DateBox()
         self.first.setDisplayFormat("ddd, MMM d, yyyy   h:mm AP")
         self.hours = NumberSlider(
             1, 48, float(settings.value(UPLOAD_HOURS, HOURS)), 1,
             lambda value: counted(round(value), "hour"),
         )
-        self.kids = QComboBox()
+        self.kids = _Choice()
         for value, words in KIDS:
             self.kids.addItem(words, value)
         self.kids.setCurrentIndex(max(0, self.kids.findData(settings.value(UPLOAD_FOR_KIDS, ""))))
@@ -254,7 +266,10 @@ class UploadWindow(QDialog):
             self._times = {}
             if self.schedule.isChecked():
                 first = datetime.fromtimestamp(self.first.dateTime().toSecsSinceEpoch()).astimezone()
-                times = youtube_upload.publish_times(first, self.hours.value(), len(ticked))
+                taken = self._win.upload_records.scheduled(account.channel_id) if account else ()
+                times = youtube_upload.publish_times(
+                    first, self.hours.value(), len(ticked), taken
+                )
                 self._times = {each.video: at for each, at in zip(ticked, times)}
             for each in self.rows:
                 self._show_state(each)
@@ -272,14 +287,26 @@ class UploadWindow(QDialog):
         self.go_button.setText(f"{words} {counted(count, 'video')}" if count else words)
         missing = "" if sending else self._missing()
         self.go_button.setEnabled(not missing and not doing)
-        self.note.setText("You can keep working while they upload." if sending else missing)
+        self.note.setText(
+            "You can keep working while they upload." if sending else missing or self._summary()
+        )
+
+    def _summary(self) -> str:
+        """Said beside the button too: the page above may be scrolled away."""
+        if self._win.youtube_account is None:
+            return ""
+        kids = "made for kids" if self.kids.currentData() == "yes" else "not made for kids"
+        return f"To {self._win.youtube_account.channel}, {kids}."
 
     def _show_channel(self, account, doing: str) -> None:
         signing = doing == "sign in"
+        ended = account is not None and self._win.youtube.sign_in_ended
         self.leave_button.setVisible(account is not None)
         self.leave_button.setEnabled(not doing)
-        self.connect_button.setVisible(account is None)
-        self.connect_button.setText("Cancel" if signing else "Connect YouTube")
+        self.connect_button.setVisible(account is None or ended or signing)
+        self.connect_button.setText(
+            "Cancel" if signing else "Sign in again" if ended else "Connect YouTube"
+        )
         self.connect_button.setEnabled(signing or not doing)
         self.steps_button.setVisible(account is None and not signing)
         self.other_file_button.setVisible(
@@ -300,13 +327,18 @@ class UploadWindow(QDialog):
     def _show_state(self, each: _Video) -> None:
         saved = upload_words(self._win.upload_of(each.video))
         at = self._times.get(each.video)
-        each.state.setText(each.problem or (day_and_time(at) if at else saved))
+        if at:
+            each.state.setText(", ".join(part for part in (each.problem, day_and_time(at)) if part))
+        else:
+            each.state.setText(saved or each.problem)
 
     def _missing(self) -> str:
         """What still has to be done before anything can be sent."""
         ticked = self._ticked()
         if self._win.youtube_account is None:
             return "" if self._win.youtube.doing else "Connect YouTube first."
+        if self._win.youtube.sign_in_ended:
+            return "Your YouTube sign-in has ended. Sign in again."
         if not ticked:
             return "Tick the videos to upload."
         if any(self._win.post_is_being_written(each.video) for each in ticked):
@@ -393,11 +425,12 @@ class UploadWindow(QDialog):
             saved = self._win.upload_of(each.video)
             if saved and saved["state"] == youtube_upload.UNSURE and not self._really(each):
                 return
+            file = youtube_upload.looks(each.video)
             words = post_file.load(post_file.beside(each.video)).words
             each.problem = ""
             jobs.append(youtube_upload.Job(
                 each.video, words.title, words.description,
-                self.kids.currentData() == "yes", self._times.get(each.video),
+                self.kids.currentData() == "yes", self._times.get(each.video), file,
             ))
         if self._win.start_uploads(jobs):
             for each in self._ticked():
@@ -444,6 +477,10 @@ class UploadWindow(QDialog):
         if name == "sign in":
             self._suggest_first()
         self.refresh()
+        if name == "upload" and self._times:  # the ones left keep their times
+            self.first.setDateTime(
+                QDateTime.fromSecsSinceEpoch(int(min(self._times.values()).timestamp()))
+            )
         words = (last or problem) if name == "upload" else problem
         # Looking how they are doing is only a nicety, so it fails quietly.
         if words and name != "look":
