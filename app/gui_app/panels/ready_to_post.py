@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import episode_transcript
 import post_file
 import youtube_upload
 from post_words import TITLE_MAX_CHARS
@@ -75,8 +76,8 @@ class ReadyToPost(QDialog):
         self._video: Path | None = None
         self._showing = False
         self.setWindowTitle("Ready to post")
-        self.resize(1080, 780)
-        self.setMinimumSize(860, 560)
+        self.resize(1120, 780)
+        self.setMinimumSize(1080, 560)
 
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -100,7 +101,15 @@ class ReadyToPost(QDialog):
         left = QWidget()
         left.setFixedWidth(LIST_WIDTH)
         left.setLayout(
-            column(row(label("Ready to post", "Heading"), None, margins=(24, 20, 20, 12)), self._scroll)
+            column(
+                row(
+                    label("Ready to post", "Heading"), None,
+                    button("Transcripts", "Link", lambda: self._win.show_transcript(),
+                           "Paste an episode's transcript, so titles know who did what."),
+                    margins=(24, 20, 20, 12),
+                ),
+                self._scroll,
+            )
         )
         left.layout().setStretch(1, 1)
 
@@ -144,13 +153,24 @@ class ReadyToPost(QDialog):
         self.title.textChanged.connect(self._count_title)
         self.description.textChanged.connect(self._typed)
         self.comment.textChanged.connect(self._typed)
+        self.transcript_words = label("", "Soft", wrap=True)
+        self.transcript_button = button(
+            "", "Link", lambda: self._win.show_transcript(self._post.source if self._post else "")
+        )
+        self.transcript = QWidget()
+        self.transcript.setLayout(
+            column(
+                row(label("Episode transcript", "Soft"), None, self.transcript_button),
+                self.transcript_words, spacing=7,
+            )
+        )
         self.show_name.editingFinished.connect(self._show_changed)
 
         self.again_button = button(
             "Write new ones", "", self._write_again,
             "Has the AI write another title, description and comment.",
         )
-        self.folder_button = button("Open its folder", "Link", self._open_folder)
+        self.folder_button = button("Open folder", "Link", self._open_folder)
         self.play_button = button("Play the video", "", self._play)
         self.upload_button = button("Upload to YouTube", "Primary", self._upload)
 
@@ -177,6 +197,7 @@ class ReadyToPost(QDialog):
                 spacing=7,
             )
         )
+        layout.addWidget(self.transcript)
         layout.addStretch(1)
         words = QWidget()
         words.setLayout(
@@ -277,6 +298,14 @@ class ReadyToPost(QDialog):
         self._showing = False
         self._show_ideas(words.other_titles, writing)
         can_write = self._win.can_write_post(video)
+        source = self._post.source if self._post and self._post.kind != post_file.RECAP else ""
+        there_is_one = bool(episode_transcript.load(source))
+        self.transcript.setVisible(bool(source))
+        self.transcript_button.setText("Change it" if there_is_one else "Add it")
+        self.transcript_words.setText(
+            "Added. Titles can say who did what." if there_is_one
+            else "None yet. With one, titles can say who did what."
+        )
         self.again_button.setEnabled(can_write and not writing)
         self.again_button.setText("Write new ones" if self._post else "Write them for me")
         set_role(self.again_button, "" if self._post else "Primary")

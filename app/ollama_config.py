@@ -24,3 +24,6 @@ OLLAMA_MODEL = os.getenv(
     "OLLAMA_MODEL",
     "llama3.1:8b",
 )
+
+# Titles and descriptions. It gets facts right more often and answers faster.
+OLLAMA_TITLE_MODEL = os.getenv("OLLAMA_TITLE_MODEL", "gemma4:e4b")

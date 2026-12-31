@@ -241,8 +241,12 @@ GUI/media run. Regression sources: `input/s17e9a duct tape dystopia.mp4` (recap)
     A video that may have arrived is never sent again without asking.
   - Tests talk to `tests/pretend_youtube.py`; `conftest.py` blocks the real one.
   - A Short's title is a line really said in it. The local AI can't tell who is
-    speaking, so its own titles are only offered as alternatives. Lines with a
-    word Whisper wasn't sure of (below 0.6) come last, as it may be misheard.
+    speaking, so its own titles are only offered as alternatives.
+    With a pasted transcript (`app/episode_transcript.py`) it does know, so its
+    titles go first. Titles use `gemma4:e4b` (`OLLAMA_TITLE_MODEL`), always with
+    `think: false`, or thinking uses up the whole answer.
+    Lines with a word Whisper wasn't sure of (below 0.6) come last, as it may be
+    misheard.
   - Words changed by hand are kept when the same clip is exported again.
 
 - **Editor performance degrades within a long session** — playback gets laggy

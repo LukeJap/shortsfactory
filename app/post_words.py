@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 
 from analyze import GENERIC_HOOK_PHRASES, _STOPWORDS, _stem_word
 from caption_term_guard import find_guarded_term, record_guarded_term_incident
-from ollama_config import OLLAMA_HOST, OLLAMA_MODEL
+from ollama_config import OLLAMA_HOST, OLLAMA_MODEL, OLLAMA_TITLE_MODEL
 from ollama_server import ensure_running
 
 TITLE_MAX_CHARS = 100  # YouTube's own limit
@@ -82,18 +82,27 @@ PLAIN_WORDS = frozenset(
     trying turn turns two understand until upset use uses wait waits wake walk walks want wants
     warn warns watch way week whole win wins without word words work works worry worst wrong year
     years yell yells
+    action apologize apologizes behind broken compliment compliments enter enters given great important inside
+    leap leaps many mix mixes near nearby onto past promise promises reach reaches runaway rush rushes
+    share shares shout shouts smash smashes sneak sneaks suggest suggests taken teach teaches took toward
     """.split()
 )
 OPENERS = re.compile(r"(?i)^(?:(?:oh|wait|okay|ok|well|hey|uh|um|yeah|look|and|so|but)\b[,.]? )+(?=\S+ \S+ \S)")
 PLAIN_STARTS = re.compile(
     r"(?i)(?:give|take|go|come|look|let's|get|good|please|thank|thanks|hi|hello|there you|here|next)\b"
 )
+TALKING = re.compile(
+    r"(?i)\b(?:says?|asks?|tells?|talks?|speaks?|explains?|reports?|notes?|notices?|sees|looks?|watches|"
+    r"hears|thanks|suggests?|wonders?|reveals?|claims?|warns?|reminds?|realizes?|thinks?|worries)\b"
+)
+AI_PICK = 3.0  # what the AI's own favourite is worth next to title_score
 LINES_OFFERED = 8
 NOBODY = re.compile(
     r"(?i)(?:an?|the|one|some)? ?(?:person|people|man|woman|lady|character|someone|somebody|they|"
     r"friend|friends|he|she|it)\b"
 )
 _WORD = re.compile(r"[a-z0-9'’]+")
+_SEEN = re.compile(r"\[([^\]]*)\]")
 _SPEECH_TAG = re.compile(r"<[^>]*>")
 
 
@@ -115,10 +124,24 @@ class ClipFacts:
     names: frozenset[str] = frozenset()  # people named anywhere in the episode
     told: bool = False  # True for a Recap, where a narrator says who did what
     unsure: frozenset[str] = frozenset()  # "a solomose": a doubtful word after the one before
+    # The same clip in the episode's transcript: "Patrick: [jumps] I'm flying!"
+    scene: tuple[str, ...] = ()
 
     @property
     def said(self) -> str:
-        return " ".join(self.lines)
+        return " ".join(self.scene or self.lines)
+
+    @property
+    def knows_who(self) -> bool:
+        """Something says who did what, so the AI doesn't have to guess."""
+        return self.told or bool(self.scene)
+
+    @property
+    def spoken(self) -> str:
+        """Only what is said out loud. A transcript has no misheard words."""
+        if not self.scene:
+            return self.said
+        return " ".join(_SEEN.sub(" ", re.sub(r"^[^:\[]{1,40}: ", "", line)) for line in self.scene)
 
 
 # ------------------------------------------------------------- checks
@@ -143,6 +166,14 @@ def people_named(text: str) -> frozenset[str]:
     for name in re.findall(r"(?<=[a-z,] )([A-Z][A-Za-z]{2,})", text):
         found[_stem_word(name.lower())] = found.get(_stem_word(name.lower()), 0) + 1
     return frozenset(name for name, times in found.items() if times >= 2)
+
+
+def speakers(scene: list[str]) -> frozenset[str]:
+    """Who speaks in a transcript, in the same short form as people_named."""
+    said_by = [line.partition(": ")[0] for line in scene if re.match(r"[^\[]{1,40}: ", line)]
+    return frozenset(
+        _stem_word(name.lower()) for who in said_by for name in re.findall(r"[A-Z][A-Za-z]{2,}", who)
+    )
 
 
 def made_up_words(text: str, facts: ClipFacts) -> list[str]:
@@ -207,13 +238,18 @@ def title_score(title: str, facts: ClipFacts) -> float:
         score -= 2
     if re.search(r"\b(?:is|are|was|were|gets) \w+ed\b", title.lower()):
         score -= 1  # "is accused": someone doing something reads better
+    if facts.scene:
+        seen = set(content_words(" ".join(_SEEN.findall(" ".join(facts.scene))))) - names
+        score += 2.0 * min(3, len(seen & set(words)))
+        if TALKING.search(title):
+            score -= 4  # what someone does stops people more than what they say
     return score - max(0, len(title.split()) - 10)
 
 
 def spoken_lines(facts: ClipFacts) -> list[str]:
     """Whole sentences really said in the clip, short enough to be a title."""
     found = []
-    for sentence in re.findall(r"[^.!?]+[.!?]+", facts.said):
+    for sentence in re.findall(r"[^.!?]+[.!?]+", facts.spoken):
         sentence = OPENERS.sub("", tidy(sentence))
         sentence = sentence[:1].upper() + sentence[1:]
         words = sentence.split()
@@ -253,7 +289,9 @@ def line_score(line: str) -> int:
 def funniest_lines(facts: ClipFacts, *, host: str, model: str, seed: int = 7) -> list[str]:
     """The clip's lines, best title first. A small AI's own titles often say the
     wrong person did it. A line from the clip can't, though it can be misheard."""
-    best = [] if facts.told else spoken_lines(facts)
+    best = spoken_lines(facts) if not facts.told else []
+    if facts.scene:
+        return best  # the titles come first, so there is nothing to choose
     if len(best) < 2:
         return best
     lines = best[:LINES_OFFERED]
@@ -293,6 +331,13 @@ def as_title(line: str, facts: ClipFacts) -> str:
 closing = threading.Event()  # set when the app closes, so nothing starts the AI again
 
 
+def title_model(host: str = OLLAMA_HOST) -> str:
+    """The AI for titles, or the one that finds clips when that isn't installed."""
+    with urlopen(f"{host.rstrip('/')}/api/tags", timeout=5) as reply:
+        installed = {each.get("name") for each in json.loads(reply.read()).get("models") or []}
+    return OLLAMA_TITLE_MODEL if OLLAMA_TITLE_MODEL in installed else OLLAMA_MODEL
+
+
 def ask(prompt: str, properties: dict, *, longest: int, host: str, model: str,
         seed: int = 7, freedom: float = 0.5) -> dict:
     if closing.is_set():
@@ -300,9 +345,10 @@ def ask(prompt: str, properties: dict, *, longest: int, host: str, model: str,
     if not ensure_running(host, say=lambda _text: None):
         raise OSError("Ollama isn't running")
     body = {
-        "model": model,
+        "model": model or title_model(host),
         "prompt": prompt,
         "stream": False,
+        "think": False,  # some would use up the whole answer on thinking first
         "keep_alive": "10m",
         "format": {
             "type": "object", "additionalProperties": False,
@@ -327,13 +373,18 @@ def _where_from(facts: ClipFacts) -> str:
 
 def words_prompt(facts: ClipFacts) -> str:
     lines, used = [], 0
-    for line in facts.lines:
+    for line in facts.scene or facts.lines:
         used += len(line)
         if used > CLIP_MAX_CHARS:
             break
         lines.append(line)
     if facts.told:
         intro = f"This is a short video that retells a story from {_where_from(facts)}."
+    elif facts.scene:
+        intro = (
+            f"This is a short clip from {_where_from(facts)}. The name before each line "
+            "is who says it. Words in [brackets] are what is seen."
+        )
     else:
         intro = (
             f"This is what is said in a short clip from {_where_from(facts)}. "
@@ -347,6 +398,7 @@ THE CLIP:
 
 Write the words to post it with on YouTube.
 - titles: {TITLES_ASKED} different titles, 4 to 10 words each. Each is about a different funny or strange moment in the clip. Say it plainly, as a complete sentence about someone doing something, with the clip's own names and things in it. Like these from other shows: "Homer refuses to throw away a sandwich", "Dwight starts a fire to test everyone", "Kevin spills the chili he spent all night making".
+- best: the number (1 to {TITLES_ASKED}) of the title that would most make a stranger stop scrolling. A strange thing someone does beats something they say.
 - descriptions: two different ways to set up what is going on, one or two plain sentences each, without the ending.
 - comments: three short questions fans would argue about, about what someone in this clip did or said.
 
@@ -354,13 +406,14 @@ Use short everyday words. Only use people, places and things that are in the cli
 
 
 _TEXT = {"type": "string"}
+_NUMBER = {"type": "integer", "minimum": 1, "maximum": TITLES_ASKED}
 
 
 def _list_of(count: int) -> dict:
     return {"type": "array", "items": _TEXT, "minItems": count, "maxItems": count}
 
 
-def write(facts: ClipFacts, *, host: str = OLLAMA_HOST, model: str = OLLAMA_MODEL,
+def write(facts: ClipFacts, *, host: str = OLLAMA_HOST, model: str = "",
           say=lambda _text: None, fresh: bool = False) -> PostWords:
     """Always returns usable words, with or without the AI. ``fresh`` asks for
     different ones than last time."""
@@ -370,7 +423,7 @@ def write(facts: ClipFacts, *, host: str = OLLAMA_HOST, model: str = OLLAMA_MODE
         lines = funniest_lines(facts, host=host, model=model, seed=seed)
         answer = ask(
             words_prompt(facts),
-            {"titles": _list_of(TITLES_ASKED), "descriptions": _list_of(2),
+            {"titles": _list_of(TITLES_ASKED), "best": _NUMBER, "descriptions": _list_of(2),
              "comments": _list_of(3)},
             longest=520, host=host, model=model, seed=seed,
         )
@@ -381,8 +434,8 @@ def write(facts: ClipFacts, *, host: str = OLLAMA_HOST, model: str = OLLAMA_MODE
 
 def names_someone(text: str, facts: ClipFacts) -> str:
     """In a Short the AI can't tell who did what, so what is used without being
-    picked by hand doesn't say. A Recap's narrator does tell it."""
-    if facts.told:
+    picked by hand doesn't say. A Recap's narrator or a transcript does tell it."""
+    if facts.knows_who:
         return ""
     named = any(_stem_word(bare(word).removesuffix("'s")) in facts.names for word in text.split())
     return "names someone, which is often the wrong person" if named else ""
@@ -396,19 +449,22 @@ def choose(answer: dict, lines: list[str], facts: ClipFacts,
            say=lambda _text: None) -> PostWords:
     """Keeps what is true and particular; fills any gap from the clip itself."""
     ideas: list[str] = []
-    for title in answer.get("titles") or []:
-        title = tidy(title).strip('"').rstrip(".")
+    favourite = ""
+    for number, title in enumerate(answer.get("titles") or [], 1):
+        title = tidy(title).strip('"').rstrip(".!")
+        if number == answer.get("best"):
+            favourite = title
         problem = title_problem(title, facts)
         if problem:
             say("  title left out (blocked word)" if problem == "blocked word"
                 else f"  title left out ({problem}): {title!r}")
         elif title.lower() not in (kept.lower() for kept in ideas):
             ideas.append(title)
-    ideas.sort(key=lambda title: -title_score(title, facts))
-    # A Recap's narrator says who did what, so its titles can be trusted. In a
-    # Short the AI only guesses who is talking, so a real line comes first.
+    ideas.sort(key=lambda title: -title_score(title, facts) - AI_PICK * (title == favourite))
+    # A Recap's narrator or a transcript says who did what, so those titles can
+    # be trusted. In a Short without one the AI only guesses who is talking, so a real line comes first.
     quotes = [as_title(line, facts) for line in lines[:3]]
-    titles = [*ideas, *quotes] if facts.told else [*quotes, *ideas]
+    titles = [*ideas, *quotes] if facts.knows_who else [*quotes, *ideas]
 
     # Not the line that is already the title.
     about = f'"{lines[min(1, len(lines) - 1)]}"' if lines else ""
@@ -438,7 +494,7 @@ def choose(answer: dict, lines: list[str], facts: ClipFacts,
 
 
 def guess_show(source: str, names: frozenset[str], heard: str, *, host: str = OLLAMA_HOST,
-               model: str = OLLAMA_MODEL) -> str:
+               model: str = "") -> str:
     """The show's name, or nothing when the AI isn't sure."""
     prompt = f"""Which TV show, film or podcast is this from?
 

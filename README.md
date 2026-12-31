@@ -40,6 +40,7 @@ python -m venv .venv
 .\.venv\Scripts\pip install -r requirements-dev.txt   # for running tests
 
 ollama pull llama3.1:8b
+ollama pull gemma4:e4b      # titles and descriptions; without it llama3.1 writes them
 ```
 
 Set up `Orpheus-FastAPI/` separately, in its own venv, per its own
@@ -79,6 +80,7 @@ A few optional environment variables, all with sensible defaults if unset:
 |---|---|
 | `OLLAMA_HOST` | Ollama server address (default `http://127.0.0.1:11434`) |
 | `OLLAMA_MODEL` | Ollama model name (default `llama3.1:8b`) |
+| `OLLAMA_TITLE_MODEL` | The model that writes titles and descriptions (default `gemma4:e4b`) |
 | `SHORTSFACTORY_WHISPER_MODEL` | Override the local Whisper transcription model |
 | `SHORTSFACTORY_TRANSCRIPTION_QUALITY` | Default transcription quality preset |
 

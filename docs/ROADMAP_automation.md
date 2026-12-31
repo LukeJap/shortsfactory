@@ -164,7 +164,11 @@ really said in the clip, and the AI's own titles are only offered as others.
 Lines with a word that may have been misheard are used last.
 Anything it writes that isn't in the clip is thrown away.
 
-Code: `app/post_words.py` (the words), `app/post_file.py` (the files).
+An episode's transcript can be pasted in once (**Transcripts** in "Ready to post").
+Titles then come from the AI first, because it knows who did what. Gemma 4 writes them.
+
+Code: `app/post_words.py` (the words), `app/post_file.py` (the files),
+`app/episode_transcript.py` (the transcript).
 
 ### Phase C — uploader (built December 2026, not yet tried on the real YouTube)
 

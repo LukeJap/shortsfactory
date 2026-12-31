@@ -16,6 +16,7 @@ import post_words
 
 from ..diagnostics import log
 from ..panels.ready_to_post import ReadyToPost
+from ..panels.transcript import TranscriptWindow
 
 
 def seconds_text(milliseconds: int) -> str:
@@ -68,6 +69,7 @@ class PostingMixin:
     def init_posting(self):
         post_words.closing.clear()
         self.post_window = None
+        self.transcript_window = None
         self.new_posts = 0
         self.clip_being_exported = None
         self.post_writer = PostWriter(self)
@@ -86,6 +88,15 @@ class PostingMixin:
         self.post_window.show()
         self.post_window.raise_()
         self.post_window.activateWindow()
+
+    def show_transcript(self, source: str = ""):
+        if self.transcript_window is None:
+            self.transcript_window = TranscriptWindow(self)
+        self.transcript_window.open_for(source)
+
+    def transcript_changed(self):
+        if self.post_window is not None and self.post_window.isVisible():
+            self.post_window.refresh()
 
     def refresh_post_button(self):
         extra = f" ({self.new_posts})" if self.new_posts else ""

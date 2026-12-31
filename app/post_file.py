@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import episode_transcript
 import post_words
 from pipeline_paths import ROOT, WORK_DIR
 from post_words import ClipFacts, PostWords
@@ -63,10 +64,7 @@ class PostFile:
     @property
     def facts(self) -> ClipFacts:
         names = post_words.people_named(" ".join(self.lines))
-        return ClipFacts(
-            self.lines, self.show, self.episode, names,
-            told=self.kind == RECAP, unsure=frozenset(self.unsure),
-        )
+        return facts_of(self, self.show, self.episode, names)
 
     def save(self) -> None:
         about = [
@@ -198,6 +196,19 @@ class Clip:
     unsure: list[str] = field(default_factory=list)
 
 
+def facts_of(clip: Clip | PostFile, show: str, episode: str, names: frozenset[str]) -> ClipFacts:
+    told = clip.kind == RECAP
+    scene = [] if told else episode_transcript.scene(
+        episode_transcript.load(clip.source), clip.lines
+    )
+    if scene:
+        names |= post_words.speakers(scene)
+    return ClipFacts(
+        clip.lines, show, episode, names,
+        told=told, unsure=frozenset(clip.unsure), scene=tuple(scene),
+    )
+
+
 def make(clip: Clip, say=lambda _text: None, ai: bool = True) -> PostFile:
     """Writes the words. Nothing is saved until the video exists (attach).
     Without the AI they are ready at once, from the clip's own lines."""
@@ -209,10 +220,7 @@ def make(clip: Clip, say=lambda _text: None, ai: bool = True) -> PostFile:
     )
     if episode.lower() == show.lower():
         episode = ""
-    facts = ClipFacts(
-        clip.lines, show, episode, names,
-        told=clip.kind == RECAP, unsure=frozenset(clip.unsure),
-    )
+    facts = facts_of(clip, show, episode, names)
     words = post_words.write(facts, say=say) if ai else post_words.without_ai(facts)
     return PostFile(
         Path(), words, show, episode, clip.source, clip.start, clip.end, clip.kind,

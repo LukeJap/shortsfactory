@@ -50,6 +50,7 @@ Music goes on last (`music_overlay.py`).
 | How titles, descriptions and pinned comments are written | `app/post_words.py`. The text file beside each video is `app/post_file.py` |
 | The desktop icon and what it runs | `tools/open_app.pyw`. The picture is drawn by `tools/make_icon.py` |
 | The "Ready to post" window | `app/gui_app/panels/ready_to_post.py` |
+| Pasting in an episode's transcript | The window is `app/gui_app/panels/transcript.py`. Finding a clip in it is `app/episode_transcript.py` |
 | The "Upload to YouTube" window | `app/gui_app/panels/upload.py` |
 | How videos are sent and scheduled | `app/youtube_upload.py`. Signing in is `app/youtube_account.py` |
 | The steps for connecting YouTube | `docs/youtube_setup.md` (the app shows this same file) |
