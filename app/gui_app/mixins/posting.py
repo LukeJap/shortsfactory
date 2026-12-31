@@ -58,8 +58,7 @@ class PostWriter(QObject):
         thread.start()
 
     def finish(self) -> None:
-        """When the app closes: what is still being written is saved with the
-        clip's own words, without the AI."""
+        """When the app closes. Each video already has the clip's own words."""
         for thread in self._threads:
             thread.join(CLOSING_SECONDS)
 
@@ -112,18 +111,21 @@ class PostingMixin:
 
     def remember_clip_for_post(self):
         """What is said in the clip as it is now, before the export changes anything."""
-        lines = [
-            self.transcript_corrections.get(
-                (segment["start_ms"], segment["end_ms"]), segment["text"]
-            )
-            for segment in self.source_transcript_segments
+        inside = [
+            segment for segment in self.source_transcript_segments
             if segment["end_ms"] > self.start_ms + 200
             and segment["start_ms"] < self.end_ms - 200
             and (segment["start_ms"], segment["end_ms"]) not in self.manual_cut_segments
         ]
+        fixed = self.transcript_corrections
+        times = [(segment["start_ms"], segment["end_ms"]) for segment in inside]
+        lines = [fixed.get(when, segment["text"]) for when, segment in zip(times, inside)]
         self.clip_being_exported = post_file.Clip(
             self.video_path.name, seconds_text(self.start_ms), seconds_text(self.end_ms), lines,
             heard=" ".join(segment["text"] for segment in self.source_transcript_segments),
+            unsure=post_file.unsure_words(
+                [segment for when, segment in zip(times, inside) if when not in fixed]
+            ),
         )
 
     def write_post_for_export(self, video: Path):
@@ -141,9 +143,14 @@ class PostingMixin:
 
     def _write_post(self, video: Path, clip):
         self.render_log.append("Writing a title and description for it.")
-        self.post_writer.start(
-            video, lambda: post_file.attach(post_file.make(clip), video)
-        )
+        def work():
+            # At once from the clip's own lines, so closing the app early never
+            # leaves a video without any. Then better ones from the AI.
+            draft = post_file.attach(post_file.make(clip, ai=False), video)
+            if not draft.changed_by_hand:
+                post_file.attach(post_file.make(clip), video)
+
+        self.post_writer.start(video, work)
         self.note_new_posts(1)
 
     def post_is_being_written(self, video: Path) -> bool:

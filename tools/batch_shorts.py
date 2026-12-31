@@ -35,8 +35,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -122,7 +123,7 @@ RENDER_SETTINGS_KEYS = (
 )
 
 PERSISTENT_TITLE_MAX_CHARACTERS = 40
-POST_WORDS_WAIT_SECONDS = 120
+POST_WORDS_WAIT_SECONDS = 20
 
 
 def log(message: str = "") -> None:
@@ -566,7 +567,7 @@ def render_one_clip(
     phash: str,
     used_slugs: set[str],
     quality: str = "",
-    words: Future | None = None,
+    words: PostWords | None = None,
 ) -> dict[str, Any]:
     title = str(candidate.get("title") or "").strip()
     start = str(candidate.get("start_timestamp") or "").strip()
@@ -719,7 +720,8 @@ def render_one_clip(
         log(f"  FAILED: {entry['error']}")
         return entry
 
-    save_post_words(words, dest_video)
+    if words is not None:
+        words.save(dest_video)
     entry["status"] = "success"
     entry["video"] = str(dest_video)
     write_json(dest_meta, entry)
@@ -736,37 +738,67 @@ def render_one_clip(
 # Words to post them with
 # ---------------------------------------------------------------------
 
+class PostWords:
+    """The words for one Short. Each gets some at once from its own lines, and
+    the AI's better ones when they are ready, so no video waits for them."""
+
+    def __init__(self, clip: post_file.Clip) -> None:
+        self.clip = clip
+        self.video: Path | None = None
+        self.better: Future = Future()
+
+    def save(self, video: Path, wait: float = 0.0) -> bool:
+        """Never costs a finished video: without words it can still be posted."""
+        first = self.video is None
+        self.video = video
+        try:
+            post_file.attach(self.better.result(timeout=wait), video)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            try:
+                if first:
+                    post_file.attach(post_file.make(self.clip, ai=False), video)
+            except Exception:  # noqa: BLE001
+                log(f"  Made without a title and description to post it with: {exc!r}")
+            return False
+
+
 def start_post_words(candidates: list[dict[str, Any]], source: Path, transcript: Path,
-                     run_dir: Path) -> list[Future]:
-    """Writes every clip's title, description and comment while the videos are
-    being made, so they add next to nothing to the wait."""
+                     run_dir: Path) -> list[PostWords]:
+    """Writes them one after another while the videos are being made."""
     notes = run_dir / "post_words.log"
 
     def say(text: str) -> None:
         with notes.open("a", encoding="utf-8") as file:
             file.write(text + "\n")
 
-    def write(candidate: dict[str, Any]) -> post_file.PostFile:
-        start, end = str(candidate["start_timestamp"]), str(candidate["end_timestamp"])
-        say(f"{start} to {end}")
-        return post_file.make(
-            post_file.clip_from_transcript(source.name, start, end, transcript), say
-        )
+    waiting = [
+        PostWords(post_file.clip_from_transcript(
+            source.name, str(candidate["start_timestamp"]), str(candidate["end_timestamp"]),
+            transcript,
+        ))
+        for candidate in candidates
+    ]
 
-    writer = ThreadPoolExecutor(1)
-    waiting = [writer.submit(write, candidate) for candidate in candidates]
-    writer.shutdown(wait=False)
+    def write_all() -> None:
+        for words in waiting:
+            try:
+                say(f"{words.clip.start} to {words.clip.end}")
+                words.better.set_result(post_file.make(words.clip, say))
+            except Exception as exc:  # noqa: BLE001
+                words.better.set_exception(exc)
+
+    # A daemon, so a slow AI can't keep a finished batch from ending.
+    threading.Thread(target=write_all, daemon=True).start()
     return waiting
 
 
-def save_post_words(words: Future | None, video: Path) -> None:
-    """Never costs a finished video: without them it can still be posted."""
-    if words is None:
-        return
-    try:
-        post_file.attach(words.result(timeout=POST_WORDS_WAIT_SECONDS), video)
-    except Exception as exc:  # noqa: BLE001
-        log(f"  Made without a title and description to post it with: {exc!r}")
+def finish_post_words(waiting: list[PostWords]) -> None:
+    """At the end of the batch: the last ones get a moment more, once."""
+    until = time.monotonic() + POST_WORDS_WAIT_SECONDS
+    for words in waiting:
+        if words.video is not None:
+            words.save(words.video, max(0.0, until - time.monotonic()))
 
 
 # ---------------------------------------------------------------------
@@ -885,7 +917,11 @@ def main(argv: list[str] | None = None) -> int:
     batch_start = time.monotonic()
     quality = transcript_quality(transcript)
 
-    words = start_post_words(candidates, source, transcript, run_dir)
+    try:
+        words = start_post_words(candidates, source, transcript, run_dir)
+    except Exception as exc:  # noqa: BLE001  the videos matter more
+        log(f"  No titles and descriptions this time: {exc!r}")
+        words = []
 
     for index, candidate in enumerate(candidates, start=1):
         results.append(
@@ -900,9 +936,10 @@ def main(argv: list[str] | None = None) -> int:
                 phash,
                 used_slugs,
                 quality=quality,
-                words=words[index - 1],
+                words=words[index - 1] if words else None,
             )
         )
+    finish_post_words(words)
 
     wall_clock = time.monotonic() - batch_start
     summary_path = write_batch_summary(

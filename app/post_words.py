@@ -29,7 +29,7 @@ COMMENT_MAX_CHARS = 140
 CLIP_MAX_CHARS = 3200
 TITLES_ASKED = 8
 QUOTE_WORDS = (3, 11)
-TIMEOUT_SECONDS = 90
+TIMEOUT_SECONDS = 45  # a game on the graphics card can make it far slower than this
 
 # Worn-out wording that could sit on any video.
 STALE_WORDS = frozenset(
@@ -114,6 +114,7 @@ class ClipFacts:
     episode: str = ""
     names: frozenset[str] = frozenset()  # people named anywhere in the episode
     told: bool = False  # True for a Recap, where a narrator says who did what
+    unsure: frozenset[str] = frozenset()  # "a solomose": a doubtful word after the one before
 
     @property
     def said(self) -> str:
@@ -223,7 +224,17 @@ def spoken_lines(facts: ClipFacts) -> list[str]:
         if len(set(content_words(sentence))) >= 2 and not find_guarded_term(sentence):
             found.append(sentence.rstrip(".").strip('"'))
     found = list(dict.fromkeys(found))
-    return sorted(found, key=lambda line: -line_score(line))
+    return sorted(found, key=lambda line: (misheard(line, facts), -line_score(line)))
+
+
+def misheard(line: str, facts: ClipFacts) -> bool:
+    """Has a word the listening step wasn't sure of, such as "I took a solomose"."""
+    words = [bare(word) for word in line.split()]
+    return any(f"{before} {word}" in facts.unsure for before, word in zip(words, words[1:]))
+
+
+def bare(word: str) -> str:
+    return re.sub(r"[^a-z0-9']", "", word.lower())
 
 
 def line_score(line: str) -> int:
@@ -240,8 +251,8 @@ def line_score(line: str) -> int:
 
 
 def funniest_lines(facts: ClipFacts, *, host: str, model: str, seed: int = 7) -> list[str]:
-    """The clip's lines, best title first. A line that was really said can't be
-    wrong, which a small AI's own titles often are."""
+    """The clip's lines, best title first. A small AI's own titles often say the
+    wrong person did it. A line from the clip can't, though it can be misheard."""
     best = [] if facts.told else spoken_lines(facts)
     if len(best) < 2:
         return best
@@ -265,7 +276,10 @@ One line will be the title of the video. Pick the three that are funniest or str
     ]
     # Its taste is shaky, so its favourites only move up a little.
     favour = {line: 2 if place == 0 else 1 for place, line in reversed(list(enumerate(picked)))}
-    return sorted(best, key=lambda line: -(line_score(line) + favour.get(line, 0)))
+    return sorted(
+        best,
+        key=lambda line: (misheard(line, facts), -(line_score(line) + favour.get(line, 0))),
+    )
 
 
 def as_title(line: str, facts: ClipFacts) -> str:
@@ -365,6 +379,19 @@ def write(facts: ClipFacts, *, host: str = OLLAMA_HOST, model: str = OLLAMA_MODE
     return choose(answer, lines, facts, say)
 
 
+def names_someone(text: str, facts: ClipFacts) -> str:
+    """In a Short the AI can't tell who did what, so what is used without being
+    picked by hand doesn't say. A Recap's narrator does tell it."""
+    if facts.told:
+        return ""
+    named = any(_stem_word(bare(word).removesuffix("'s")) in facts.names for word in text.split())
+    return "names someone, which is often the wrong person" if named else ""
+
+
+def without_ai(facts: ClipFacts) -> PostWords:
+    return choose({}, spoken_lines(facts), facts)
+
+
 def choose(answer: dict, lines: list[str], facts: ClipFacts,
            say=lambda _text: None) -> PostWords:
     """Keeps what is true and particular; fills any gap from the clip itself."""
@@ -388,6 +415,7 @@ def choose(answer: dict, lines: list[str], facts: ClipFacts,
     for sentence in answer.get("descriptions") or []:
         sentence = tidy(sentence)
         problem = problem_with(sentence, facts, longest=DESCRIPTION_MAX_CHARS)
+        problem = problem or names_someone(sentence, facts)
         if not problem:
             about = sentence
             break
@@ -397,6 +425,7 @@ def choose(answer: dict, lines: list[str], facts: ClipFacts,
     for question in answer.get("comments") or []:
         question = tidy(question)
         problem = problem_with(question, facts, longest=COMMENT_MAX_CHARS)
+        problem = problem or names_someone(question, facts)
         if not problem and question.endswith("?"):
             comment = question
             break

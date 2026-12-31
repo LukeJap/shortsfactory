@@ -8,6 +8,7 @@ listening again.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ HEADINGS = (
     ("lines", "WHAT IS SAID"),
 )
 RECAP, SHORT = "Recap", "Short"
+SURE = 0.6  # misheard words mostly score 0.2 to 0.55, right ones above 0.8
 
 
 @dataclass
@@ -46,16 +48,32 @@ class PostFile:
     kind: str = SHORT
     changed_by_hand: bool = False
     lines: list[str] = field(default_factory=list)
+    unsure: list[str] = field(default_factory=list)  # see unsure_words
 
     @property
     def same_clip(self) -> tuple:
-        return (self.kind, self.source.lower(), self.start, self.end)
+        # A Recap has no start and end, and one episode can have several, so
+        # it goes by its script.
+        script = hashlib.sha1("\n".join(self.lines).encode()).hexdigest()
+        return (
+            self.kind, self.source.lower(), self.start, self.end,
+            script if self.kind == RECAP else "",
+        )
+
+    @property
+    def facts(self) -> ClipFacts:
+        names = post_words.people_named(" ".join(self.lines))
+        return ClipFacts(
+            self.lines, self.show, self.episode, names,
+            told=self.kind == RECAP, unsure=frozenset(self.unsure),
+        )
 
     def save(self) -> None:
         about = [
             f"Show: {self.show}", f"Episode: {self.episode}", f"File: {self.source}",
             f"Start: {self.start}", f"End: {self.end}", f"Kind: {self.kind}",
             f"Changed by hand: {'yes' if self.changed_by_hand else 'no'}",
+            f"May be misheard: {', '.join(self.unsure)}",
         ]
         parts = {
             "title": self.words.title,
@@ -97,6 +115,7 @@ def load(path: Path) -> PostFile | None:
         kind=about.get("kind", SHORT) or SHORT,
         changed_by_hand=about.get("changed by hand", "") == "yes",
         lines=_lines(parts.get("lines", "")),
+        unsure=[word for word in about.get("may be misheard", "").split(", ") if word],
     )
 
 
@@ -176,22 +195,28 @@ class Clip:
     kind: str = SHORT
     show: str = ""
     episode: str = ""
+    unsure: list[str] = field(default_factory=list)
 
 
-def make(clip: Clip, say=lambda _text: None) -> PostFile:
-    """Writes the words. Nothing is saved until the video exists (attach)."""
+def make(clip: Clip, say=lambda _text: None, ai: bool = True) -> PostFile:
+    """Writes the words. Nothing is saved until the video exists (attach).
+    Without the AI they are ready at once, from the clip's own lines."""
     names = post_words.people_named(clip.heard or " ".join(clip.lines))
     episode = clip.episode or episode_name(clip.source)
-    show = clip.show or show_of(clip.source, names, clip.heard or " ".join(clip.lines))
+    show = clip.show or (
+        show_of(clip.source, names, clip.heard or " ".join(clip.lines)) if ai
+        else str(_saved_shows().get(clip.source.lower(), ""))
+    )
     if episode.lower() == show.lower():
         episode = ""
     facts = ClipFacts(
-        clip.lines, show, episode, names, told=clip.kind == RECAP
+        clip.lines, show, episode, names,
+        told=clip.kind == RECAP, unsure=frozenset(clip.unsure),
     )
-    words = post_words.write(facts, say=say)
+    words = post_words.write(facts, say=say) if ai else post_words.without_ai(facts)
     return PostFile(
         Path(), words, show, episode, clip.source, clip.start, clip.end, clip.kind,
-        lines=clip.lines,
+        lines=clip.lines, unsure=clip.unsure,
     )
 
 
@@ -208,12 +233,26 @@ def attach(post: PostFile, video: Path) -> PostFile:
     return post
 
 
-def said_between(segments: list[dict], start: float, end: float) -> list[str]:
+def between(segments: list[dict], start: float, end: float) -> list[dict]:
     """The lines of an episode's transcript inside one clip."""
     return [
-        str(line["text"]).strip() for line in segments
+        line for line in segments
         if line["end"] > start + 0.2 and line["start"] < end - 0.2 and str(line["text"]).strip()
     ]
+
+
+def unsure_words(segments: list[dict]) -> list[str]:
+    """Words the listening step wasn't sure of, each with the word before it, so
+    the same word heard clearly in another line isn't doubted. A line's first
+    word often scores low even when it's right, and short ones don't spoil a title."""
+    found = set()
+    for line in segments:
+        said = line.get("words") or []
+        for before, doubtful in zip(said, said[1:]):
+            word = post_words.bare(str(doubtful.get("word") or ""))
+            if float(doubtful.get("probability", 1)) < SURE and len(word) >= 4:
+                found.add(f"{post_words.bare(str(before.get('word') or ''))} {word}")
+    return sorted(found)
 
 
 def seconds(stamp: str) -> float:
@@ -224,8 +263,10 @@ def seconds(stamp: str) -> float:
 def clip_from_transcript(source: str, start: str, end: str, transcript: Path) -> Clip:
     said = json.loads(Path(transcript).read_text(encoding="utf-8"))
     segments = said.get("segments") or []
+    inside = between(segments, seconds(start), seconds(end))
     return Clip(
-        source, start, end, said_between(segments, seconds(start), seconds(end)),
+        source, start, end, [str(line["text"]).strip() for line in inside],
+        unsure=unsure_words(inside),
         heard=" ".join(str(line.get("text") or "").strip() for line in segments),
     )
 
@@ -262,11 +303,7 @@ def clip_of(video: Path) -> Clip | None:
 
 def write_again(post: PostFile, say=lambda _text: None) -> PostWords:
     """New words for a video that already has some."""
-    names = post_words.people_named(" ".join(post.lines))
-    facts = ClipFacts(
-        post.lines, post.show, post.episode, names, told=post.kind == RECAP
-    )
-    return post_words.write(facts, say=say, fresh=True)
+    return post_words.write(post.facts, say=say, fresh=True)
 
 
 def change_show(post: PostFile, show: str) -> None:
@@ -295,6 +332,20 @@ def change_show(post: PostFile, show: str) -> None:
     post.show = show.strip()
     if post.source:
         remember_show(post.source, post.show)
+
+
+def change_show_everywhere(post: PostFile, show: str) -> None:
+    """A wrong guess is wrong for every video of that episode, so fix them all.
+    Ones already given another show by hand are left alone."""
+    was = post.show
+    others = [
+        other for other in finished_posts()
+        if post.source and other.source.lower() == post.source.lower()
+        and other.show == was and other.path != post.path
+    ]
+    for each in (post, *others):
+        change_show(each, show)
+        each.save()
 
 
 # --------------------------------------------------- finished videos

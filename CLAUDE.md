@@ -239,7 +239,8 @@ GUI/media run. Regression sources: `input/s17e9a duct tape dystopia.mp4` (recap)
   (watch folder). No YouTube audit is needed first any more. Never upload or
   publish anything without Luke's go-ahead.
   - A Short's title is a line really said in it. The local AI can't tell who is
-    speaking, so its own titles are only offered as alternatives.
+    speaking, so its own titles are only offered as alternatives. Lines with a
+    word Whisper wasn't sure of (below 0.6) come last, as it may be misheard.
   - Words changed by hand are kept when the same clip is exported again.
 
 - **Editor performance degrades within a long session** — playback gets laggy

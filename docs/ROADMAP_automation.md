@@ -160,6 +160,7 @@ bar shows them, ready to read, change and copy.
 
 The AI on this PC often mixes up who did what. So a Short's title is a line
 really said in the clip, and the AI's own titles are only offered as others.
+Lines with a word that may have been misheard are used last.
 Anything it writes that isn't in the clip is thrown away.
 
 Code: `app/post_words.py` (the words), `app/post_file.py` (the files).

@@ -169,7 +169,7 @@ class ReadyToPost(QDialog):
         layout.addLayout(
             column(
                 label("Show", "Soft"), self.show_name,
-                label("Used in the description and hashtags of this episode's videos.", "Soft"),
+                label("Changes it in every video from this episode.", "Soft"),
                 spacing=7,
             )
         )
@@ -279,7 +279,7 @@ class ReadyToPost(QDialog):
         if writing:
             note = "Writing the words for this one. It takes about 10 seconds, or up to a minute with a game open."
         elif self._post:
-            note = "Read these before you post. The AI can still mix up who did what."
+            note = "Read these before you post. Words can be misheard, and the AI can mix up who did what."
         elif can_write:
             note = "This one was made before ShortsFactory wrote titles and descriptions."
         else:
@@ -335,9 +335,12 @@ class ReadyToPost(QDialog):
         name = self.show_name.text().strip()
         if self._post is None or name == self._post.show:
             return
-        post_file.change_show(self._post, name)
-        self._store()
-        self.show_words()
+        try:
+            post_file.change_show_everywhere(self._post, name)
+        except OSError as exc:
+            self.note.setText(f"This couldn't be saved: {exc}")
+            return
+        self.refresh()
 
     def save_now(self) -> None:
         if not self._save_timer.isActive():

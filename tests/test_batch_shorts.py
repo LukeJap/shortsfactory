@@ -3,6 +3,7 @@ imported here by putting tools/ on sys.path directly, the same way the rest
 of this suite imports app/*.py modules by name."""
 
 import json
+import time
 import sys
 from pathlib import Path
 
@@ -369,3 +370,63 @@ def test_batch_summary_and_contact_sheet_go_to_the_run_dir(tmp_path):
     assert summary == run_dir / "batch.json"
     assert sheet == run_dir / "emoji_contact_sheet.html" and sheet.exists()
     assert list(p.name for p in out_dir.iterdir()) == ["_run"]  # nothing else at the top level
+
+
+def _words_for(tmp_path, monkeypatch, make):
+    import post_file
+
+    transcript = tmp_path / "said.json"
+    transcript.write_text(json.dumps({"segments": [
+        {"start": 1.0, "end": 5.0, "text": "I never said the jam was free!"},
+    ]}), encoding="utf-8")
+    real = post_file.make
+    monkeypatch.setattr(
+        post_file, "make",
+        lambda clip, say=print, ai=True: make(real, clip) if ai else real(clip, ai=False),
+    )
+    monkeypatch.setattr(post_file, "BATCHES", tmp_path / "batches")
+    monkeypatch.setattr(post_file, "show_of", lambda *_a: "")
+    candidates = [{"start_timestamp": "00:00:00.000", "end_timestamp": "00:00:09.000"}] * 2
+    return batch_shorts.start_post_words(
+        candidates, tmp_path / "jam.mp4", transcript, tmp_path
+    )
+
+
+def test_a_slow_ai_never_holds_up_the_batch(tmp_path, monkeypatch):
+    import threading
+
+    let_go = threading.Event()
+    waiting = _words_for(tmp_path, monkeypatch, lambda *_a: let_go.wait(30))
+    monkeypatch.setattr(batch_shorts, "POST_WORDS_WAIT_SECONDS", 0.2)
+    started = time.monotonic()
+    for number, words in enumerate(waiting):
+        assert not words.save(tmp_path / f"{number}.mp4")
+    batch_shorts.finish_post_words(waiting)
+    assert time.monotonic() - started < 3
+    let_go.set()
+    for number in range(2):
+        assert "jam was free" in (tmp_path / f"{number}.txt").read_text(encoding="utf-8")
+
+
+def test_the_better_words_replace_the_first_ones(tmp_path, monkeypatch):
+    def better(real, clip):
+        post = real(clip, ai=False)
+        post.words.title = "Better"
+        return post
+
+    waiting = _words_for(tmp_path, monkeypatch, better)
+    waiting[0].video = waiting[1].video = None
+    waiting[1].save(tmp_path / "1.mp4", 5)
+    batch_shorts.finish_post_words(waiting)
+    assert "Better" in (tmp_path / "1.txt").read_text(encoding="utf-8")
+    assert not (tmp_path / "0.txt").exists()  # its video failed
+
+
+def test_an_ai_that_fails_still_leaves_words(tmp_path, monkeypatch):
+    def broken(*_a):
+        raise OSError("no AI")
+
+    waiting = _words_for(tmp_path, monkeypatch, broken)
+    waiting[0].save(tmp_path / "0.mp4", 5)
+    batch_shorts.finish_post_words(waiting)
+    assert "jam was free" in (tmp_path / "0.txt").read_text(encoding="utf-8")

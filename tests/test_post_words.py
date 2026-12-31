@@ -4,6 +4,7 @@ to post, and nothing typed by hand is ever lost."""
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -171,6 +172,55 @@ def test_changing_the_show_keeps_a_description_typed_by_hand():
     assert post.words.description == "Only mine."
 
 
+def test_a_second_recap_does_not_get_the_first_ones_typed_words():
+    def recap(folder, line):
+        clip = post_file.Clip("c.mp4", "", "", [line], kind=post_file.RECAP, show="SpongeBob")
+        return post_file.attach(
+            post_file.make(clip), _video(post_file.WORK_DIR / folder, "final_recap.mp4")
+        )
+
+    first = recap("recap_one", "Patrick can't count to three.")
+    first.words.title, first.changed_by_hand = "My own title", True
+    first.save()
+    assert recap("recap_two", "Plankton steals the key.").words.title != "My own title"
+    assert recap("recap_again", "Patrick can't count to three.").words.title == "My own title"
+
+
+def test_a_line_that_may_be_misheard_is_used_last():
+    segment = {"start": 0, "end": 4, "text": "I never took a solomose.", "words": [
+        {"word": "I", "probability": 0.01}, {"word": "never", "probability": 0.99},
+        {"word": "took", "probability": 0.99}, {"word": "a", "probability": 0.5},
+        {"word": "solomose.", "probability": 0.42},
+    ]}
+    assert post_file.unsure_words([segment]) == ["a solomose"]
+    clip = _clip()
+    clip.lines, clip.unsure = [segment["text"], "The solomose key is here somewhere."], ["a solomose"]
+    post = post_file.attach(post_file.make(clip), _video(post_file.WORK_DIR / "rendered"))
+    assert "key" in post.words.title and "a solomose" in post.words.other_titles[0]
+    assert post_file.load(post.path).unsure == ["a solomose"]
+
+
+def test_a_shorts_comment_and_description_do_not_say_who_did_it():
+    answer = {"descriptions": ["Patrick can't count to three.", "Nobody can count that high."],
+              "comments": ["Did Patrick's friend jump?", "Can you count that high?"]}
+    lines = post_words.spoken_lines(FACTS)
+    words = post_words.choose(answer, lines, FACTS)
+    assert words.description.startswith("Nobody can count")
+    assert words.comment == "Can you count that high?"
+    told = ClipFacts(LINES, "", "", FACTS.names, told=True)
+    assert post_words.choose(answer, lines, told).comment == "Did Patrick's friend jump?"
+
+
+def test_a_wrong_show_is_put_right_for_the_whole_episode():
+    folder = post_file.BATCHES / "caper_1"
+    posts = [post_file.attach(post_file.make(_clip(show=show)), _video(folder, f"0{n}.mp4"))
+             for n, show in enumerate(("Rugrats", "Rugrats", "Mine"))]
+    post_file.change_show_everywhere(posts[0], "SpongeBob")
+    saved = [post_file.load(post.path) for post in posts]
+    assert [post.show for post in saved] == ["SpongeBob", "SpongeBob", "Mine"]
+    assert "#spongebob" in saved[1].words.description
+
+
 def test_an_older_batch_can_still_get_words(tmp_path):
     folder = post_file.BATCHES / "caper_1"
     video = _video(folder, "01_a.mp4")
@@ -322,22 +372,26 @@ def test_another_video_finishing_does_not_move_the_cursor(window):
     assert box.textCursor().position() == 6 and box.text() == "Half a sentence "
 
 
-def test_closing_the_app_still_saves_words_being_written(window, monkeypatch):
-    started = []
+def test_closing_the_app_never_leaves_a_video_without_words(window, monkeypatch):
+    from gui_app.mixins import posting
 
-    def slow(*_a, **_k):
+    started, let_go = [], threading.Event()
+
+    def stuck(*_a, **_k):  # an answer that never comes, even when closing
         started.append(1)
-        while not post_words.closing.wait(0.05):
-            pass
+        let_go.wait(20)
         raise OSError("stopped")
 
-    monkeypatch.setattr(post_words, "ask", slow)
+    monkeypatch.setattr(post_words, "ask", stuck)
+    monkeypatch.setattr(posting, "CLOSING_SECONDS", 0.1)
     video = _video(post_file.WORK_DIR / "rendered")
     window.clip_being_exported = _clip()
     window.write_post_for_export(video)
     assert _wait(lambda: started)
     window.close()
-    assert post_file.load(post_file.beside(video)).words.title
+    saved = post_file.load(post_file.beside(video))
+    let_go.set()
+    assert saved.words.title and saved.lines == LINES
 
 
 def test_a_video_from_before_can_be_typed_for(window):
