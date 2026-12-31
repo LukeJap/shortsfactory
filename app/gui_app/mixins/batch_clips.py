@@ -245,7 +245,8 @@ class BatchClipsDialog(QDialog):
 
     # -- updates -----------------------------------------------------
     def append_line(self, line: str) -> None:
-        self.log.appendPlainText(line)
+        if not line.startswith("  step "):  # the words above the bar say these
+            self.log.appendPlainText(line)
 
     def set_progress(self, progress) -> None:
         self.status_label.setText(progress.label)
@@ -419,7 +420,7 @@ class BatchClipsMixin:
         confirmed = confirm_message(
             self,
             f"Make {counted(count, 'finished Short')}?",
-            f"It takes 1 to 3 minutes for each one, and you can't edit until it's done. "
+            f"It takes about a minute or two for each one, and you can't edit until it's done. "
             f"The clip you're on now is saved and comes back afterwards.\n\n"
             f"They go in {out_dir}",
             yes="Make them",

@@ -219,3 +219,17 @@ def test_fewer_shorts_than_asked_for_is_explained(window, tmp_path):
     assert "only found 8 good moments" in dialog.status_label.text()
     dialog.show_result({**result, "ok": 10, "total": 10})
     assert "only found" not in dialog.status_label.text()
+
+
+def test_the_window_shows_the_step_and_keeps_moving_within_a_short(window, tmp_path):
+    dialog = batch_clips.BatchClipsDialog(window, 3, tmp_path)
+    parser = launcher.ProgressParser()
+
+    for line in ('[1/3] rendering 00:00:01.000 -> 00:00:40.000 "Big Lie"',
+                 "  step 68%: adding captions and emojis"):
+        dialog.append_line(line)
+        dialog.set_progress(parser.feed(line))
+
+    assert dialog.status_label.text().endswith("Adding captions and emojis...")
+    assert 0 < dialog.bar.value() < dialog.bar.maximum()
+    assert "step 68%" not in dialog.log.toPlainText()
