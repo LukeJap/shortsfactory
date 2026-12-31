@@ -28,8 +28,10 @@ def test_filter_chain_has_split_blur_scale_overlay():
 
 def test_filter_chain_background_scales_to_cover_and_crop_full_canvas():
     chain = build_portrait_filter_chain(0, 555, 1080, 810, canvas_width=1080, canvas_height=1920)
-    assert "scale=1080:1920:force_original_aspect_ratio=increase" in chain
-    assert "crop=1080:1920" in chain
+    # Blurred at a quarter of the size, which looks the same and is far quicker.
+    assert "scale=270:480:force_original_aspect_ratio=increase" in chain
+    assert "crop=270:480" in chain
+    assert "scale=1080:1920" in chain
 
 
 def test_filter_chain_no_dim_by_default():
@@ -49,7 +51,7 @@ def test_filter_chain_dim_clamped_to_valid_range():
 
 def test_filter_chain_uses_custom_blur_sigma():
     chain = build_portrait_filter_chain(0, 0, 1080, 1920, blur_sigma=40.0)
-    assert "gblur=sigma=40.00" in chain
+    assert "gblur=sigma=10.00" in chain
 
 
 def test_filter_chain_output_label_is_recap_out():

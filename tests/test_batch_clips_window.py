@@ -216,6 +216,6 @@ def test_fewer_shorts_than_asked_for_is_explained(window, tmp_path):
     dialog = batch_clips.BatchClipsDialog(window, 10, tmp_path)
     result = {"status": "completed", "ok": 8, "failed": 0, "total": 8, "out_dir": str(tmp_path)}
     dialog.show_result(result)
-    assert "Only 8 good moments" in dialog.status_label.text()
+    assert "only found 8 good moments" in dialog.status_label.text()
     dialog.show_result({**result, "ok": 10, "total": 10})
-    assert "turned up" not in dialog.status_label.text()
+    assert "only found" not in dialog.status_label.text()

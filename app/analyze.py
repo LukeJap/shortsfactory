@@ -71,23 +71,18 @@ CANDIDATE_DEDUPE_TOLERANCE_SECONDS = 3.0
 # trade-off after live testing showed unsnapped cuts routinely landed
 # mid-sentence.
 CLIP_BOUNDARY_LEEWAY_SECONDS = 4.0
-FIRST_STAGE_RANKING_BATCH_SIZE = 8
-FIRST_STAGE_SHORTLIST_COUNT = 2
-FIRST_STAGE_CONTEXT_MAX_CHARS = 2400
-# Ollama defaults llama3.1:8b to a 4096-token context. A first-stage batch of
-# 8 one-minute transcripts plus instructions plus FIRST_STAGE_CONTEXT_MAX_CHARS
-# of source context can exceed that and get silently truncated. Set both
-# explicitly rather than trust the server default.
-RANKING_NUM_CTX = 8192
+# Two openings this close together are the same scene.
+SAME_SCENE_SECONDS = 6.0
+# The best moments get their other lengths tried: one for each clip asked for,
+# and this many more.
+EXTRA_MOMENTS_TRIED = 2
+# Every request asks for the same context size: changing it makes Ollama load
+# the whole model again, about 5 seconds each time.
+RANKING_NUM_CTX = 4096
 RANKING_NUM_PREDICT_BASE = 256
-RANKING_NUM_PREDICT_PER_SELECTION = 120
-# Detailed (final-pass) selections carry four sub-scores, a title and a hook.
-RANKING_NUM_PREDICT_PER_DETAILED_SELECTION = 60
-# Titling is a separate pass over only the chosen clips.
+# Titling is a separate pass over only the chosen clips, this many at a time.
+TITLING_CLIPS_PER_REQUEST = 4
 TITLING_NUM_PREDICT_PER_CLIP = 90
-# The final ranking pass sees at most this many candidates (top by first-stage
-# score), which keeps its prompt inside num_ctx=8192.
-FINAL_POOL_MAX_CANDIDATES = 26
 TITLING_CLIP_TEXT_MAX_CHARS = 700
 # Ollama request timeout tracks the output budget at a conservative rate.
 TIMEOUT_TOKENS_PER_SECOND = 5
@@ -106,12 +101,10 @@ LONG_CLIP_SECONDS = 70.0
 MAX_SELECTIONS_PER_REGION = 2
 # 8192 is a hard ceiling: a 16k context spills the KV cache past 8GB VRAM and
 # generation drops from ~40 tok/s to ~7. Requests are sized to fit instead.
-RANKING_NUM_CTX_MAX = RANKING_NUM_CTX
-# One window per request: ~370 prompt tokens + ~30 output, so a small fixed
-# context that never depends on pool size.
-SINGLE_SCORE_NUM_CTX = 2048
+RANKING_NUM_CTX_MAX = 8192
 SINGLE_SCORE_NUM_PREDICT = 64
-SINGLE_SCORE_TEXT_MAX_CHARS = 1200
+# Long enough for a whole 90-second clip: the ending is what "payoff" judges.
+SINGLE_SCORE_TEXT_MAX_CHARS = 2000
 DEFAULT_CLIP_COUNT = 10
 MAX_CLIP_COUNT = 10
 # Length-variety quotas for select_distinct_ranked_windows.
@@ -141,8 +134,6 @@ TIMESTAMP_MATCH_TOLERANCE_SECONDS = 0.05
 # untouched mechanical values to each other) made every snapped candidate
 # fail this lookup and get silently dropped.
 WINDOW_MATCH_TOLERANCE_SECONDS = CLIP_BOUNDARY_LEEWAY_SECONDS + 0.5
-RANKING_CONTEXT_MAX_CHARS = 12000
-
 GENERIC_HOOK_PHRASES = (
     "you won't believe",
     "you wont believe",
@@ -310,19 +301,6 @@ class TranscriptLoadError(Exception):
 
 class WindowRankingTimeout(RuntimeError):
     """A ranking request exceeded the shared Ollama request timeout."""
-
-
-class WindowRankingShortfall(RuntimeError):
-    """A ranking request returned fewer valid selections than the caller's minimum_count."""
-
-    def __init__(self, request_label: str, requested: int, returned: int) -> None:
-        self.request_label = request_label
-        self.requested = requested
-        self.returned = returned
-        super().__init__(
-            f"Ollama returned {returned} valid selections for {request_label}; "
-            f"expected {requested}."
-        )
 
 
 @dataclass(frozen=True)
@@ -892,29 +870,6 @@ def format_valid_windows_for_prompt(
     return "No eligible timestamp-aligned windows remain."
 
 
-def transcript_context_for_window_ranking(
-    transcript: TranscriptData,
-    max_chars: int = RANKING_CONTEXT_MAX_CHARS,
-) -> str:
-    """Keep enough of a long source to identify its structural moments."""
-
-    text = transcript.text.strip()
-    if len(text) <= max_chars:
-        return text
-
-    section_size = max(1, max_chars // 3)
-    middle_start = max(0, (len(text) - section_size) // 2)
-    sections = (
-        ("SOURCE OPENING", text[:section_size]),
-        ("SOURCE MIDDLE", text[middle_start : middle_start + section_size]),
-        ("SOURCE ENDING", text[-section_size:]),
-    )
-    return "\n\n".join(
-        f"[{label}]\n{section.strip()}"
-        for label, section in sections
-    )
-
-
 def load_analyzer_instructions(root: Path) -> str:
     prompt_path = root / "prompts" / "analyzer.md"
     try:
@@ -1129,83 +1084,12 @@ def extract_json_object(text: str) -> dict[str, Any]:
             raise
         parsed = json.loads(cleaned[start : end + 1])
 
+    if isinstance(parsed, list):
+        return {"scores": parsed}
     if not isinstance(parsed, dict):
         raise ValueError("Model did not return a JSON object.")
 
     return parsed
-
-def window_ranking_response_count(
-    valid_windows: list[CandidateWindow],
-    target_clip_count: int,
-    excluded_window_ids: set[str] | None = None,
-    response_count_override: int | None = None,
-) -> int:
-    excluded = excluded_window_ids or set()
-    available_window_count = max(0, len(valid_windows) - len(excluded))
-    requested_count = (
-        response_count_override
-        if response_count_override is not None
-        else target_clip_count
-    )
-    return min(available_window_count, max(0, int(requested_count)))
-
-
-def window_ranking_json_schema(
-    window_ids: list[str],
-    selection_count: int,
-    detailed: bool = False,
-) -> dict[str, Any]:
-    if detailed:
-        properties: dict[str, Any] = {
-            "window_id": {"type": "string", "enum": window_ids},
-        }
-        for field in RUBRIC_FIELDS:
-            properties[field] = {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": RUBRIC_MAX_PER_FIELD,
-            }
-        return {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["selections"],
-            "properties": {
-                "selections": {
-                    "type": "array",
-                    "minItems": selection_count,
-                    "maxItems": selection_count,
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "required": list(properties),
-                        "properties": properties,
-                    },
-                }
-            },
-        }
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["selections"],
-        "properties": {
-            "selections": {
-                "type": "array",
-                "minItems": selection_count,
-                "maxItems": selection_count,
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["window_id", "score", "reason"],
-                    "properties": {
-                        "window_id": {"type": "string", "enum": window_ids},
-                        "score": {"type": "integer", "minimum": 0, "maximum": 100},
-                        "reason": {"type": "string", "maxLength": 160},
-                    },
-                },
-            }
-        },
-    }
-
 
 class RankedReason(str):
     """A ranked window's reason text, plus the title/hook/sub-scores the
@@ -1314,15 +1198,6 @@ class WindowRankingResponse(dict):
     """
 
     raw_text: str = ""
-
-
-def ranking_num_predict(selection_count: int, detailed: bool = False) -> int:
-    per_selection = (
-        RANKING_NUM_PREDICT_PER_DETAILED_SELECTION
-        if detailed
-        else RANKING_NUM_PREDICT_PER_SELECTION
-    )
-    return RANKING_NUM_PREDICT_BASE + per_selection * max(0, selection_count)
 
 
 def ranking_timeout(num_predict: int) -> int:
@@ -1480,27 +1355,6 @@ def post_for_selections(
     result.raw_text = response_text
     return result
 
-
-
-def call_ollama_window_ranker(
-    host: str,
-    model: str,
-    prompt: str,
-    *,
-    window_ids: list[str],
-    selection_count: int,
-    detailed: bool = False,
-) -> dict[str, Any]:
-    return post_for_selections(
-        host,
-        model,
-        prompt,
-        window_ranking_json_schema(window_ids, selection_count, detailed),
-        num_predict=ranking_num_predict(selection_count, detailed),
-        selection_count=selection_count,
-        purpose="window-ranking",
-        timeout_message="Ollama took too long to rank the clip candidates. Please try again.",
-    )
 
 
 def titling_json_schema(window_ids: list[str]) -> dict[str, Any]:
@@ -1826,6 +1680,24 @@ def _accepted_title_and_hook(
     return title, hook
 
 
+def _titling_in_groups(
+    host: str, model: str, windows: list[CandidateWindow], *, retry: bool
+) -> dict[str, dict[str, Any]] | None:
+    """Title a few clips per request, so ten clips still fit the shared context size."""
+    found: dict[str, dict[str, Any]] = {}
+    answered = False
+    for first in range(0, len(windows), TITLING_CLIPS_PER_REQUEST):
+        group = windows[first : first + TITLING_CLIPS_PER_REQUEST]
+        titles = _titling_selections(host, model, group, retry=retry)
+        if titles is None:
+            continue
+        answered = True
+        for number in range(1, len(group) + 1):
+            if (title := titles.get(f"W{number:03d}")) is not None:
+                found[f"W{first + number:03d}"] = title
+    return found if answered else None
+
+
 def title_selected_clips(
     host: str,
     model: str,
@@ -1844,7 +1716,7 @@ def title_selected_clips(
 
     windows = [item[0] for item in ranked]
     started = time.monotonic()
-    first = _titling_selections(host, model, windows, retry=False)
+    first = _titling_in_groups(host, model, windows, retry=False)
     if first is None:
         return ranked
 
@@ -1860,7 +1732,7 @@ def title_selected_clips(
     rejected = [index for index, (title, hook, _n) in enumerate(accepted) if not title or not hook]
     if rejected:
         log(f"Titling retry for {len(rejected)} clip(s) with a rejected title or hook.")
-        second = _titling_selections(
+        second = _titling_in_groups(
             host, model, [windows[index] for index in rejected], retry=True
         )
         for position, index in enumerate(rejected, start=1):
@@ -2233,242 +2105,6 @@ def add_persistent_emoji_to_selected_clips(
     return with_emoji
 
 
-SIMPLE_CALIBRATION_BLOCK = """Score calibration:
-- 90-100: exceptional standout moment; an obvious Short
-- 80-89: strong complete scene or moment
-- 70-79: usable but not special
-- below 70: weaker but still usable backup material
-
-Do not award 90+ to ordinary setup, a title/opening, or recognizable dialogue
-without a concrete event or payoff."""
-
-SIMPLE_EXAMPLE_BLOCK = """Return ONLY this JSON structure:
-
-{
-  "selections": [
-    {
-      "window_id": "W001",
-      "score": 95,
-      "reason": "Krabs refuses to pay, then bills the customers."
-    },
-    {
-      "window_id": "W002",
-      "score": 88,
-      "reason": "Krabs refuses to pay, then bills the customers."
-    },
-    {
-      "window_id": "W003",
-      "score": 82,
-      "reason": "Krabs refuses to pay, then bills the customers."
-    }
-  ]
-}"""
-
-DETAILED_CALIBRATION_BLOCK = """Score every selection on four independent 0-25 judgments:
-- hook_strength: does the first line make a viewer stay?
-- self_contained: does it make sense with no prior context?
-- payoff: does it resolve, land a joke, or reveal something?
-- peak: is there a genuine emotional or comedic high point?
-
-Judge each one separately; ordinary setup, a title/opening, or plain
-recognizable dialogue scores low on payoff and peak. Return only the window ID
-and the four numbers -- no text."""
-
-DETAILED_EXAMPLE_BLOCK = """Return ONLY this JSON structure. The two entries below are unrelated
-to your windows; they only show the shape. Their numbers are arbitrary --
-judge each of your windows on its own content:
-
-{
-  "selections": [
-    {
-      "window_id": "W001",
-      "hook_strength": 12,
-      "self_contained": 22,
-      "payoff": 6,
-      "peak": 9
-    },
-    {
-      "window_id": "W002",
-      "hook_strength": 8,
-      "self_contained": 15,
-      "payoff": 24,
-      "peak": 23
-    }
-  ]
-}"""
-
-
-def build_window_ranking_prompt(
-    transcript: TranscriptData,
-    valid_windows: list[CandidateWindow],
-    target_clip_count: int = 3,
-    excluded_window_ids: set[str] | None = None,
-    response_count_override: int | None = None,
-    context_max_chars: int = RANKING_CONTEXT_MAX_CHARS,
-    detailed: bool = False,
-) -> str:
-    excluded = excluded_window_ids or set()
-    windows_text = format_valid_windows_for_prompt(valid_windows, excluded)
-    source_context = transcript_context_for_window_ranking(
-        transcript,
-        max_chars=context_max_chars,
-    )
-    response_count = window_ranking_response_count(
-        valid_windows,
-        target_clip_count,
-        excluded,
-        response_count_override,
-    )
-
-    if detailed:
-        calibration_block = DETAILED_CALIBRATION_BLOCK
-        example_block = DETAILED_EXAMPLE_BLOCK
-        detailed_field_rule = (
-            " Score each candidate on the four 0-25 sub-scores only; "
-            "never return a total."
-        )
-        duration_rule = (
-            f"Candidates run {MIN_CLIP_SECONDS:g}-{MAX_CLIP_SECONDS:g} seconds and each "
-            "window shows its own duration. A Short lives or dies in its first three "
-            "seconds, so a tight 25-second moment beats a padded 85-second one. Choose "
-            "a longer window only when its payoff genuinely needs the runtime. More "
-            "words are not more quality."
-        )
-    else:
-        calibration_block = SIMPLE_CALIBRATION_BLOCK
-        example_block = SIMPLE_EXAMPLE_BLOCK
-        detailed_field_rule = ""
-        duration_rule = (
-            f"Candidates vary in length between {MIN_CLIP_SECONDS:g} and "
-            f"{MAX_CLIP_SECONDS:g} seconds. Judge the moment, not the duration -- do "
-            "not prefer a candidate merely for being longer or shorter."
-        )
-
-    return f"""
-You are an editor selecting clips for short-form video.
-
-Your ONLY job is to rank the pre-approved transcript windows below. Use the
-source context only to understand where a candidate sits in the overall source.
-You may select ONLY the supplied window IDs.
-
-Do NOT invent timestamps.
-Do NOT create new windows.
-Do NOT modify the windows.
-Do NOT return timestamps.
-
-Each window has an ID such as W001, W002, etc.
-
-Choose the {response_count} strongest potential Shorts. Candidates vary in
-length (see each window's own duration below); a good Short is exactly as
-long as its setup-to-payoff arc needs, not a fixed length.
-
-A strong Short should:
-- make sense with minimal context
-- contain a specific event or payoff, not merely recognizable dialogue
-- contain a mini-arc where possible: setup -> escalation/conflict -> punchline, reveal, or reaction
-- prioritize a funny payoff, conflict, surprise, embarrassment, escalation, strong reaction, absurd situation, memorable exchange, or clear mini-story
-- create curiosity
-- have a natural beginning and ending
-- avoid long stretches of filler conversation
-- avoid generic statements
-- work as a standalone clip at its own supplied length
-- use its full supplied span as a complete mini-story, not merely a setup before a payoff elsewhere
-
-Penalize a candidate that only establishes the episode, introduces people or a
-location, mostly contains greetings, ends before its payoff, or needs lots of
-outside context. Treat opening themes, title sequences, credits, recaps,
-sponsor reads, and other boilerplate as structural material, not strong Shorts,
-unless that material itself contains a unique story event.
-
-{calibration_block}
-{example_block}
-
-Rules:
-1. Return exactly {response_count} different window IDs whenever that many eligible non-structural windows exist.
-2. The IDs MUST come from the supplied windows.
-3. Never invent an ID.
-4. Do not return timestamps.
-5. Do not return the transcript.
-6. Do not return any additional fields.{detailed_field_rule}
-7. Rank the strongest candidate first.
-8. Prefer distinct, non-overlapping moments from different parts of the source when quality is similar.
-9. Avoid returning multiple windows that cover essentially the same scene or conversation beat.
-10. Reasons must mention concrete words, people, objects, places, or actions from that window.
-11. Do not write phrases such as "clear setup and payoff", "engaging conversation", or "becomes the center of attention".
-12. {duration_rule}
-13. Do not select a structural theme, title, credits, recap, sponsor, or boilerplate window unless it itself contains a unique story event.
-14. Default toward distinct scenes from different parts of the source. Do not cluster selections in one adjacent conversation when similarly strong moments exist elsewhere.
-15. Do not omit weaker-but-usable real scenes because they score below 70. Rank them honestly after stronger candidates so the requested final count can still be filled.
-
-SOURCE CONTEXT (context only; do not select timestamps or IDs from this section):
-
-{source_context}
-
-PRE-APPROVED WINDOWS:
-
-{windows_text}
-""".strip()
-
-
-
-def ranked_windows_from_result(
-    result: dict[str, Any],
-    valid_windows: list[CandidateWindow],
-    excluded_window_ids: set[str] | None = None,
-) -> list[tuple[CandidateWindow, int, str]]:
-    """Convert ranker window IDs into real CandidateWindow objects."""
-    if not isinstance(result, dict):
-        return []
-
-    selections = result.get("selections", [])
-    if not isinstance(selections, list):
-        return []
-
-    window_map = {
-        f"W{index:03d}": window
-        for index, window in enumerate(valid_windows, start=1)
-    }
-
-    ranked: list[tuple[CandidateWindow, int, str]] = []
-    seen: set[str] = set()
-    excluded = excluded_window_ids or set()
-
-    for selection in selections:
-        if not isinstance(selection, dict):
-            continue
-
-        window_id = str(selection.get("window_id", "")).strip().upper()
-        if window_id in seen or window_id in excluded:
-            continue
-
-        window = window_map.get(window_id)
-        if window is None:
-            continue
-
-        sub_scores: dict[str, int] = {}
-        for field in RUBRIC_FIELDS:
-            value = coerce_int(
-                selection.get(field), minimum=0, maximum=RUBRIC_MAX_PER_FIELD
-            )
-            if value is not None:
-                sub_scores[field] = value
-
-        if sub_scores:
-            # The model judges each dimension; Python does the adding.
-            score = sum(sub_scores.values())
-        else:
-            score = coerce_int(selection.get("score"), minimum=0, maximum=100)
-            if score is None:
-                score = 0
-
-        reason = RankedReason(str(selection.get("reason", "")).strip())
-        reason.sub_scores = sub_scores
-        ranked.append((window, score, reason))
-        seen.add(window_id)
-
-    return ranked
-
-
 def select_distinct_ranked_windows(
     ranked_windows: list[tuple[CandidateWindow, int, str]],
     target_clip_count: int,
@@ -2553,167 +2189,6 @@ def select_distinct_ranked_windows(
     return selected
 
 
-def chronological_window_batches(
-    windows: list[CandidateWindow],
-    batch_size: int = FIRST_STAGE_RANKING_BATCH_SIZE,
-) -> list[list[CandidateWindow]]:
-    """Split a complete candidate timeline into prompt-sized chronological batches."""
-    return [
-        windows[index : index + batch_size]
-        for index in range(0, len(windows), batch_size)
-    ]
-
-
-def rank_window_request(
-    host: str,
-    model: str,
-    transcript: TranscriptData,
-    windows: list[CandidateWindow],
-    selection_count: int,
-    *,
-    request_label: str,
-    context_max_chars: int,
-    minimum_count: int = 0,
-    detailed: bool = False,
-) -> list[tuple[CandidateWindow, int, str]]:
-    """Run one measured, schema-constrained ranking request."""
-
-    selection_count = min(len(windows), max(0, int(selection_count)))
-    if not windows or selection_count <= 0:
-        return []
-    prompt = build_window_ranking_prompt(
-        transcript,
-        windows,
-        target_clip_count=selection_count,
-        context_max_chars=context_max_chars,
-        detailed=detailed,
-    )
-    predict_budget = ranking_num_predict(selection_count, detailed)
-    log(
-        f"Ranking {request_label}: {len(windows)} candidates, "
-        f"{len(prompt)} prompt chars, timeout={ranking_timeout(predict_budget)}s, "
-        f"num_predict={predict_budget}, "
-        f"num_ctx={ranking_num_ctx(len(prompt), predict_budget)}"
-    )
-    started = time.monotonic()
-    try:
-        result = call_ollama_window_ranker(
-            host,
-            model,
-            prompt,
-            window_ids=[f"W{index:03d}" for index in range(1, len(windows) + 1)],
-            selection_count=selection_count,
-            **({"detailed": True} if detailed else {}),
-        )
-    except WindowRankingTimeout:
-        elapsed = time.monotonic() - started
-        log(f"{request_label} timed out after {elapsed:.1f}s.")
-        raise
-
-    ranked = ranked_windows_from_result(result, windows)
-    elapsed = time.monotonic() - started
-    log(f"{request_label} completed in {elapsed:.1f}s: {len(ranked)} valid selections")
-
-    if detailed:
-        missing = [
-            window_item
-            for window_item in ranked
-            if not getattr(window_item[2], "sub_scores", None)
-        ]
-        if missing:
-            log(
-                f"WARNING: {request_label} requested detailed sub-scores but "
-                f"{len(missing)}/{len(ranked)} selections came back without any."
-            )
-
-    if not ranked:
-        raw_text = getattr(result, "raw_text", "")
-        log(f"{request_label} raw model response (first 500 chars): {raw_text[:500]!r}")
-
-    if len(ranked) >= selection_count:
-        return ranked[:selection_count]
-
-    if len(ranked) >= minimum_count:
-        log(
-            f"WARNING: {request_label} returned {len(ranked)} valid selections; "
-            f"requested {selection_count}."
-        )
-        return ranked
-
-    raise WindowRankingShortfall(request_label, selection_count, len(ranked))
-
-
-def rank_first_stage_batch(
-    host: str,
-    model: str,
-    transcript: TranscriptData,
-    batch: list[CandidateWindow],
-    selection_count: int,
-    *,
-    batch_number: int,
-    batch_total: int,
-) -> list[tuple[CandidateWindow, int, str]]:
-    """Rank one chronological batch, splitting it once after a timeout or shortfall.
-
-    Losing one batch's shortlist must never fail the whole analysis -- the
-    other chronological batches still cover the source -- so every failure
-    path here logs a warning and returns an empty list instead of raising.
-    """
-
-    label = f"batch {batch_number}/{batch_total}"
-    try:
-        return rank_window_request(
-            host,
-            model,
-            transcript,
-            batch,
-            selection_count,
-            request_label=label,
-            context_max_chars=FIRST_STAGE_CONTEXT_MAX_CHARS,
-            minimum_count=1,
-        )
-    except (WindowRankingTimeout, WindowRankingShortfall):
-        if len(batch) <= 1:
-            log(f"{label} produced no usable selections; skipping this batch.")
-            return []
-
-    midpoint = max(1, len(batch) // 2)
-    sub_batches = [batch[:midpoint], batch[midpoint:]]
-    sub_batches = [items for items in sub_batches if items]
-    per_sub_batch = max(1, (selection_count + len(sub_batches) - 1) // len(sub_batches))
-    log(
-        f"Retrying {label} once as {len(sub_batches)} smaller chronological "
-        f"sub-batches."
-    )
-    ranked: list[tuple[CandidateWindow, int, str]] = []
-    for sub_number, sub_batch in enumerate(sub_batches, start=1):
-        try:
-            ranked.extend(
-                rank_window_request(
-                    host,
-                    model,
-                    transcript,
-                    sub_batch,
-                    min(len(sub_batch), per_sub_batch),
-                    request_label=f"{label} retry {sub_number}/{len(sub_batches)}",
-                    context_max_chars=FIRST_STAGE_CONTEXT_MAX_CHARS,
-                    minimum_count=1,
-                )
-            )
-        except (WindowRankingTimeout, WindowRankingShortfall):
-            log(
-                f"{label} retry {sub_number}/{len(sub_batches)} produced no "
-                "usable selections; skipping this sub-batch."
-            )
-            continue
-
-    if not ranked:
-        log(f"{label} produced no usable selections after retry; skipping this batch.")
-        return []
-
-    return sorted(ranked, key=lambda item: (-item[1], item[0].start))[:selection_count]
-
-
 def format_clip_log_lines(candidate: dict[str, Any], analysis: dict[str, Any]) -> list[str]:
     """CLI lines for one clip: title as the headline, hook beneath it."""
     title = candidate.get("title") or make_specific_hook(analysis, candidate)
@@ -2729,62 +2204,6 @@ def format_clip_log_lines(candidate: dict[str, Any], analysis: dict[str, Any]) -
     if candidate.get("hook"):
         lines.append(f"       hook: {candidate['hook']}")
     return lines
-
-
-def trim_shortlist_by_region(
-    shortlist: list[tuple[CandidateWindow, int, str]],
-    region_count: int,
-    source_duration: float,
-    max_candidates: int = FINAL_POOL_MAX_CANDIDATES,
-) -> list[tuple[CandidateWindow, int, str]]:
-    """Trim to max_candidates without starving any part of the source.
-
-    The source is split into region_count equal regions by window start. Each
-    region contributes its top ceil(max_candidates / region_count) by
-    first-stage score, then leftover slots fill by global score. Returned in
-    chronological order.
-    """
-    if len(shortlist) <= max_candidates:
-        return sorted(shortlist, key=lambda candidate: candidate[0].start)
-
-    region_count = max(1, region_count)
-    per_region = -(-max_candidates // region_count)
-
-    def region_of(window: CandidateWindow) -> int:
-        if source_duration <= 0:
-            return 0
-        return min(region_count - 1, max(0, int(window.start / source_duration * region_count)))
-
-    regions: list[list[tuple[CandidateWindow, int, str]]] = [[] for _ in range(region_count)]
-    for candidate in shortlist:
-        regions[region_of(candidate[0])].append(candidate)
-
-    kept: list[tuple[CandidateWindow, int, str]] = []
-    leftovers: list[tuple[CandidateWindow, int, str]] = []
-    for members in regions:
-        members.sort(key=lambda candidate: -candidate[1])
-        kept.extend(members[:per_region])
-        leftovers.extend(members[per_region:])
-
-    # Per-region quotas can overshoot when max_candidates isn't a multiple of
-    # region_count; drop the weakest so the cap always holds.
-    if len(kept) > max_candidates:
-        kept.sort(key=lambda candidate: -candidate[1])
-        leftovers.extend(kept[max_candidates:])
-        kept = kept[:max_candidates]
-    if len(kept) < max_candidates:
-        leftovers.sort(key=lambda candidate: -candidate[1])
-        kept.extend(leftovers[: max_candidates - len(kept)])
-
-    counts = [
-        f"{sum(1 for candidate in kept if region_of(candidate[0]) == index)}/{len(members)}"
-        for index, members in enumerate(regions)
-    ]
-    log(
-        f"Trimmed final pool from {len(shortlist)} to {len(kept)} "
-        f"(kept/available per region): {', '.join(counts)}"
-    )
-    return sorted(kept, key=lambda candidate: candidate[0].start)
 
 
 def shuffled_for_final_pass(
@@ -2811,15 +2230,13 @@ def shuffled_for_final_pass(
 
 
 def single_window_json_schema() -> dict[str, Any]:
-    properties = {
-        field: {"type": "integer", "minimum": 0, "maximum": RUBRIC_MAX_PER_FIELD}
-        for field in MODEL_RUBRIC_FIELDS
-    }
+    """Just the numbers, in MODEL_RUBRIC_FIELDS order: writing out their names
+    was most of the wait."""
     return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": list(MODEL_RUBRIC_FIELDS),
-        "properties": properties,
+        "type": "array",
+        "minItems": len(MODEL_RUBRIC_FIELDS),
+        "maxItems": len(MODEL_RUBRIC_FIELDS),
+        "items": {"type": "integer", "minimum": 0, "maximum": RUBRIC_MAX_PER_FIELD},
     }
 
 
@@ -2868,7 +2285,8 @@ peak (0-25): judge the single highest moment in the clip.
 
 Do not return the same total for different clips unless they are genuinely
 equivalent -- a midpoint score must match the midpoint band, not be chosen as
-a hedge. Return only the three numbers."""
+a hedge. Return only the three numbers, in this order:
+[self_contained,payoff,peak]"""
 
 
 def build_single_window_prompt(window: CandidateWindow) -> str:
@@ -2895,7 +2313,7 @@ def call_ollama_single_scorer(host: str, model: str, prompt: str) -> dict[str, A
         num_predict=SINGLE_SCORE_NUM_PREDICT,
         selection_count=1,
         purpose="clip-scoring",
-        num_ctx=SINGLE_SCORE_NUM_CTX,
+        num_ctx=RANKING_NUM_CTX,
     )
 
 
@@ -2904,6 +2322,7 @@ def score_windows_individually(
     model: str,
     windows: list[CandidateWindow],
     seed: int | None = None,
+    what: str = "length",
 ) -> list[tuple[CandidateWindow, int, str]]:
     """Score every window in its own request so no judgment sees another.
 
@@ -2914,17 +2333,16 @@ def score_windows_individually(
     order, seed = shuffled_for_final_pass(windows, seed)
     log(f"Scoring {len(order)} candidates one per request (seed {seed}).")
     started = time.monotonic()
-    results: list[tuple[CandidateWindow, int, str]] = []
-    failures = 0
-    for number, window in enumerate(order, start=1):
+
+    def score(window: CandidateWindow) -> tuple[CandidateWindow, int, str]:
         sub_scores: dict[str, int] = {}
         try:
             result = call_ollama_single_scorer(
                 host, model, build_single_window_prompt(window)
             )
-            for field in MODEL_RUBRIC_FIELDS:
+            for field, number in zip(MODEL_RUBRIC_FIELDS, result.get("scores") or []):
                 value = coerce_int(
-                    result.get(field), minimum=0, maximum=RUBRIC_MAX_PER_FIELD
+                    number, minimum=0, maximum=RUBRIC_MAX_PER_FIELD
                 )
                 if value is not None:
                     sub_scores[field] = value
@@ -2933,9 +2351,8 @@ def score_windows_individually(
                     first_spoken_line(window.text)
                 )
         except (RuntimeError, WindowRankingTimeout) as exc:
-            log(f"WARNING: scoring candidate {number}/{len(order)} failed: {exc}")
+            log(f"WARNING: scoring the candidate at {format_timestamp(window.start)} failed: {exc}")
         if len(sub_scores) < len(RUBRIC_FIELDS):
-            failures += 1
             log(
                 f"WARNING: candidate at {format_timestamp(window.start)} got no usable "
                 "sub-scores; scoring it 0."
@@ -2943,12 +2360,33 @@ def score_windows_individually(
             sub_scores = {}
         reason = RankedReason("")
         reason.sub_scores = sub_scores
-        results.append((window, sum(sub_scores.values()), reason))
+        return window, sum(sub_scores.values()), reason
+
+    results = []
+    for number, window in enumerate(order, start=1):
+        results.append(score(window))
+        # tools/batch_shorts.py watches for these to show how far along it is.
+        log(f"Checked {what} {number} of {len(order)}")
+    failures = sum(1 for _window, _score, reason in results if not reason.sub_scores)
     log(
         f"Scored {len(order)} candidates in {time.monotonic() - started:.1f}s "
         f"({failures} failed)."
     )
     return results
+
+
+def one_per_scene(moments: list[CandidateWindow]) -> list[CandidateWindow]:
+    """Moments that open within seconds of each other are one scene: keep the one
+    with the strongest first line."""
+    kept: list[tuple[CandidateWindow, int]] = []
+    for moment in moments:
+        strength = hook_strength(first_spoken_line(moment.text))
+        if kept and moment.start - kept[-1][0].start < SAME_SCENE_SECONDS:
+            if strength > kept[-1][1]:
+                kept[-1] = (moment, strength)
+        else:
+            kept.append((moment, strength))
+    return [moment for moment, _strength in kept]
 
 
 def rank_exact_minute_windows(
@@ -2959,66 +2397,53 @@ def rank_exact_minute_windows(
     target_clip_count: int,
     seed: int | None = None,
 ) -> list[tuple[CandidateWindow, int, str]]:
-    """Rank exact-minute windows through local shortlists and one global pass."""
-    batches = chronological_window_batches(valid_windows)
-    if not batches:
+    """Score every moment, then try other lengths for the best ones.
+
+    Several windows open on the same line and differ only in where they end, so
+    each moment is judged once, at its middle length, before its other lengths
+    are worth asking about.
+    """
+    openings: dict[float, list[CandidateWindow]] = {}
+    for window in valid_windows:
+        openings.setdefault(window.start, []).append(window)
+    moments = one_per_scene([lengths[len(lengths) // 2] for lengths in openings.values()])
+    if not moments:
         return []
 
-    # First-stage batch scores are otherwise discarded once the final pass
-    # runs; keep them only to break ties in the final rubric total, since
-    # they are the one comparative signal in the pipeline.
-    first_stage_scores: dict[CandidateWindow, int] = {}
-
-    if len(batches) == 1:
-        rankable_windows = valid_windows
-    else:
-        per_batch_shortlist = min(
-            3,
-            max(
-                FIRST_STAGE_SHORTLIST_COUNT,
-                (target_clip_count * 2 + len(batches) - 1) // len(batches),
-            ),
-        )
-        shortlist: list[tuple[CandidateWindow, int, str]] = []
-        for batch_number, batch in enumerate(batches, start=1):
-            shortlist.extend(
-                rank_first_stage_batch(
-                    host,
-                    model,
-                    transcript,
-                    batch,
-                    min(len(batch), per_batch_shortlist),
-                    batch_number=batch_number,
-                    batch_total=len(batches),
-                )
-            )
-        if not shortlist:
-            raise RuntimeError("No candidate windows survived first-stage ranking.")
-        if len(shortlist) > FINAL_POOL_MAX_CANDIDATES:
-            source_end = max((segment.end for segment in transcript.segments), default=0.0)
-            shortlist = trim_shortlist_by_region(
-                shortlist,
-                target_clip_count,
-                source_end or max(window.end for window, _s, _r in shortlist),
-            )
-        shortlist.sort(key=lambda candidate: candidate[0].start)
-        rankable_windows = [window for window, _score, _reason in shortlist]
-        first_stage_scores = {window: score for window, score, _reason in shortlist}
-
-    final_ranked = score_windows_individually(host, model, rankable_windows, seed)
-    # Rank by the Python-computed total, best first; ties break by the
-    # first-stage batch score (free, already computed, order-independent)
-    # before falling back to start time.
-    final_ranked = sorted(
-        final_ranked,
-        key=lambda item: (-item[1], -first_stage_scores.get(item[0], 0), item[0].start),
-    )
+    final_ranked = score_windows_individually(host, model, moments, seed, "scene")
+    best = sorted(final_ranked, key=lambda item: (-item[1], item[0].start))
+    other_lengths = [
+        window
+        for moment, _score, _reason in best[: target_clip_count + EXTRA_MOMENTS_TRIED]
+        for window in openings[moment.start]
+        if window is not moment
+    ]
+    if other_lengths:
+        final_ranked += score_windows_individually(host, model, other_lengths, seed)
     source_end = max((segment.end for segment in transcript.segments), default=0.0)
-    selected = select_distinct_ranked_windows(
-        final_ranked,
-        target_clip_count,
-        source_duration=source_end,
-    )
+
+    def choose() -> list[tuple[CandidateWindow, int, str]]:
+        final_ranked.sort(key=lambda item: (-item[1], item[0].start))
+        return select_distinct_ranked_windows(
+            final_ranked, target_clip_count, source_duration=source_end
+        )
+
+    selected = choose()
+    if len(selected) < target_clip_count:
+        # Not enough that don't overlap: try everything that fits in the gaps.
+        scored = {id(window) for window, _score, _reason in final_ranked}
+        gaps = [
+            window
+            for window in valid_windows
+            if id(window) not in scored
+            and all(
+                window.end <= chosen.start or window.start >= chosen.end
+                for chosen, _score, _reason in selected
+            )
+        ]
+        if gaps:
+            final_ranked += score_windows_individually(host, model, gaps, seed)
+            selected = choose()
     titled = title_selected_clips(host, model, selected)
     return add_persistent_emoji_to_selected_clips(host, model, titled)
 

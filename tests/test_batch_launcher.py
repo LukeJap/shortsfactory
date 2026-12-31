@@ -75,9 +75,36 @@ def test_progress_parser_follows_the_runners_own_log_lines():
     seen = [parser.feed(line).label for line in lines]
 
     assert seen[1] == "Finding the best clips..."
-    assert seen[3] == 'Rendering clip 1/3: BBQ Donut Scandal'
+    assert seen[3] == 'Making Short 1 of 3: BBQ Donut Scandal'
     final = parser.progress
     assert (final.ok, final.failed, final.total, final.stage) == (2, 1, 3, "done")
+
+
+def test_progress_says_which_step_it_is_on_and_only_moves_forward():
+    parser = launcher.ProgressParser()
+    labels, shares = [], []
+    for line in [
+        "Running clip discovery...",
+        "  step 30%: checking scene 12 of 24",
+        "  step 90%: trying other lengths for the best ones",
+        "3 candidate clip(s) ranked; rendering sequentially, one at a time.",
+        '[1/3] rendering 00:00:51.100 -> 00:01:39.060 "BBQ Donut Scandal"',
+        "  step 0%: cutting out the clip",
+        "  step 68%: adding captions and emojis",
+        "  OK (97s) -> 01_bbq.mp4",
+        '[2/3] rendering 00:09:55.360 -> 00:10:29.400 "Lost at Sea"',
+        "  step 26%: looking for pauses and repeats",
+        "  FAILED: render.py exited with code 1",
+        "Batch complete: 1/3 clip(s) rendered in 5.4 min.",
+    ]:
+        progress = parser.feed(line)
+        labels.append(progress.label)
+        shares.append(progress.share_done(3))
+
+    assert labels[1] == "Finding the best clips\nChecking scene 12 of 24..."
+    assert labels[6] == "Making Short 1 of 3: BBQ Donut Scandal\nAdding captions and emojis..."
+    assert shares == sorted(shares)
+    assert shares[-1] == 1.0
 
 
 # ---- snapshot / restore -----------------------------------------------------

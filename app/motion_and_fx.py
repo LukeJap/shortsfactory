@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from encode_settings import IN_BETWEEN
 from pipeline_paths import WORK_DIR
 
 try:
@@ -444,12 +445,7 @@ def main() -> int:
         "0:a?",
         "-c:v",
         "libx264",
-        # Intermediate stage -- this output gets re-encoded again by
-        # later pipeline stages before delivery.
-        "-preset",
-        "veryfast",
-        "-crf",
-        "20",
+        *IN_BETWEEN,
         "-c:a",
         "copy",
         "-movflags",

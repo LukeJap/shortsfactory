@@ -14,6 +14,7 @@ whatever cuts were applied.
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -585,7 +586,18 @@ def run_quiet(
 def probe_duration(
     path: Path,
 ) -> float:
+    """How long a sound or video is, in seconds. 0 when it can't be read."""
+    try:
+        details = path.stat()
+    except OSError:
+        return 0.0
+    return _probe_duration(path, details.st_mtime_ns, details.st_size)
 
+
+@functools.lru_cache(maxsize=None)
+def _probe_duration(path: Path, _changed: int, _size: int) -> float:
+    # The same few sounds get asked about dozens of times a Short, and each
+    # answer starts a program, so remember it until the file changes.
     result = run_quiet(
         [
             ffprobe_binary(),

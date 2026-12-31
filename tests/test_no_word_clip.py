@@ -6,7 +6,6 @@ import make_captions
 
 def test_auto_cut_preserves_a_clip_without_word_timestamps(tmp_path, monkeypatch):
     base_video = tmp_path / "base.mp4"
-    tight_video = tmp_path / "tight.mp4"
     subtitles_path = tmp_path / "subtitles.json"
     edit_plan_path = tmp_path / "edit_plan.json"
 
@@ -17,18 +16,11 @@ def test_auto_cut_preserves_a_clip_without_word_timestamps(tmp_path, monkeypatch
     )
 
     monkeypatch.setattr(auto_cut, "INPUT_VIDEO", base_video)
-    monkeypatch.setattr(auto_cut, "OUTPUT_VIDEO", tight_video)
     monkeypatch.setattr(auto_cut, "SUBTITLES_PATH", subtitles_path)
     monkeypatch.setattr(auto_cut, "EDIT_PLAN_PATH", edit_plan_path)
     monkeypatch.setattr(auto_cut, "get_video_duration", lambda path: 14.003)
-    monkeypatch.setattr(
-        auto_cut,
-        "run",
-        lambda command: tight_video.write_bytes(b"tight"),
-    )
 
     assert auto_cut.main() == 0
-    assert tight_video.exists()
 
     plan = json.loads(edit_plan_path.read_text(encoding="utf-8"))
     assert plan["cut_count"] == 0

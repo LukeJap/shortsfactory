@@ -140,19 +140,32 @@ class BatchProgress:
     ok: int = 0
     failed: int = 0
     title: str = ""
+    doing: str = ""           # the step it is on, in plain words
+    percent: int = 0          # how far through this clip, or through finding them
 
     @property
     def label(self) -> str:
+        doing = f"\n{self.doing[:1].upper()}{self.doing[1:]}..." if self.doing else ""
         if self.stage == "discovery":
-            return "Finding the best clips..."
+            return f"Finding the best clips{doing or '...'}"
         if self.stage == "rendering" and self.total:
-            return f"Rendering clip {self.index}/{self.total}: {self.title}"
+            return f"Making Short {self.index} of {self.total}: {self.title}{doing}"
         if self.stage == "done":
             return f"Finished: {self.ok} rendered, {self.failed} failed."
         return "Starting..."
 
+    def share_done(self, asked_for: int) -> float:
+        """How much of the whole batch is done, 0 to 1. Finding the clips takes
+        about as long as making one, so it counts as one."""
+        if self.stage == "done":
+            return 1.0
+        found = 0 if self.stage in ("starting", "discovery") else 1
+        finished = found + self.ok + self.failed + self.percent / 100
+        return min(1.0, finished / ((self.total or asked_for) + 1))
+
 
 _RANKED_RE = re.compile(r"(\d+) candidate clip\(s\) ranked")
+_STEP_RE = re.compile(r"^  step (\d+)%: (.*)$")
 _RENDERING_RE = re.compile(r'^\[(\d+)/(\d+)\] rendering .*?"(.*)"\s*$')
 
 
@@ -175,10 +188,16 @@ class ProgressParser:
             current.index = int(match.group(1))
             current.total = int(match.group(2))
             current.title = match.group(3)
+            current.doing, current.percent = "", 0
+        elif match := _STEP_RE.match(text):
+            current.percent = int(match.group(1))
+            current.doing = match.group(2)
         elif text.startswith("  OK ("):
             current.ok += 1
+            current.doing, current.percent = "", 0
         elif text.startswith("  FAILED"):
             current.failed += 1
+            current.doing, current.percent = "", 0
         elif text.startswith("Batch complete"):
             current.stage = "done"
         return current

@@ -1,58 +1,44 @@
-from apply_smart_edit import keep_segments_match_existing_tight_video
+"""STEP 5 makes the tightened video, with real FFmpeg on a tiny clip."""
+
+import json
+import subprocess
+
+import pytest
+
+import apply_smart_edit as step
 
 
-def test_matches_when_segments_are_numerically_identical():
-    pause_plan = {
-        "keep_ranges": [
-            {"start": 0.0, "end": 2.85, "duration": 2.85},
-            {"start": 4.15, "end": 26.91, "duration": 22.76},
-            {"start": 27.87, "end": 40.624, "duration": 12.754},
-        ]
-    }
-    keep_segments = [(0.0, 2.85), (4.15, 26.91), (27.87, 40.624)]
-
-    assert keep_segments_match_existing_tight_video(keep_segments, pause_plan)
-
-
-def test_tolerates_float_formatting_differences_within_rounding():
-    pause_plan = {
-        "keep_ranges": [
-            {"start": 0.0, "end": 2.85},
-        ]
-    }
-    # Same value, just carrying float noise past 3 decimals.
-    keep_segments = [(0.00000001, 2.8500004)]
-
-    assert keep_segments_match_existing_tight_video(keep_segments, pause_plan)
+@pytest.fixture
+def clip(tmp_path, monkeypatch):
+    base = tmp_path / "short1_base.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=blue:s=64x64:d=10",
+         "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "10", str(base)],
+        check=True, capture_output=True,
+    )
+    for name in ("COMBINED_PLAN", "PAUSE_PLAN", "MANUAL_PLAN", "SEMANTIC_PLAN"):
+        monkeypatch.setattr(step, name, tmp_path / f"{name}.json")
+    monkeypatch.setattr(step, "BASE_VIDEO", base)
+    monkeypatch.setattr(step, "TIGHT_VIDEO", tmp_path / "short1_tight.mp4")
+    monkeypatch.setattr(
+        step, "load_render_settings", lambda: {"edit_energy": "MAXIMUM", "auto_cut_aggression": 75}
+    )
+    return tmp_path
 
 
-def test_does_not_match_when_a_semantic_or_manual_cut_changed_the_segments():
-    pause_plan = {
-        "keep_ranges": [
-            {"start": 0.0, "end": 2.85},
-            {"start": 4.15, "end": 26.91},
-            {"start": 27.87, "end": 40.624},
-        ]
-    }
-    # An extra cut in the middle -- a real edit, must not be treated as
-    # equivalent to the pause-only render.
-    keep_segments = [(0.0, 2.85), (4.15, 15.0), (16.0, 26.91), (27.87, 40.624)]
-
-    assert not keep_segments_match_existing_tight_video(keep_segments, pause_plan)
-
-
-def test_does_not_match_when_pause_plan_is_missing_keep_ranges():
-    assert not keep_segments_match_existing_tight_video(
-        [(0.0, 2.85)], {}
+def test_pauses_are_cut_out_of_the_video(clip):
+    step.PAUSE_PLAN.write_text(
+        json.dumps({"cuts": [{"start": 4.0, "end": 6.0, "duration": 2.0}]}), encoding="utf-8"
     )
 
+    assert step.main() == 0
 
-def test_does_not_match_on_malformed_pause_plan_entries():
-    pause_plan = {"keep_ranges": [{"start": "not-a-number", "end": 2.85}]}
-    assert not keep_segments_match_existing_tight_video(
-        [(0.0, 2.85)], pause_plan
-    )
+    assert step.ffprobe_duration(step.TIGHT_VIDEO) == pytest.approx(8.0, abs=0.2)
 
 
-def test_empty_segments_on_both_sides_match():
-    assert keep_segments_match_existing_tight_video([], {"keep_ranges": []})
+def test_with_nothing_to_cut_last_time_s_video_is_replaced(clip):
+    step.TIGHT_VIDEO.write_bytes(b"another clip")
+
+    assert step.main() == 0
+
+    assert step.TIGHT_VIDEO.read_bytes() == step.BASE_VIDEO.read_bytes()

@@ -122,6 +122,45 @@ def set_persistent_title_transform_on_plan(
     return plan
 
 
+# How wide each letter is in the title's font (Arial Bold), in thousandths of its size.
+_LETTER_WIDTHS = dict(zip(map(chr, range(32, 127)), (
+    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
+    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
+    975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
+    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
+    333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
+    611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+)))
+_EM_PER_FONT_SIZE = 2048 / 2288  # FFmpeg sizes this font by its full line height
+_OUTLINE_PIXELS = 18  # the outline on both sides, plus the shadow
+
+
+def title_width_pixels(text: str) -> float:
+    """How wide the title is on one line at normal size, outline included."""
+    letters = sum(_LETTER_WIDTHS.get(letter, 722) for letter in text)
+    return letters / 1000 * TITLE_FONT_SIZE * _EM_PER_FONT_SIZE + _OUTLINE_PIXELS
+
+
+def fit_title_on_one_line(
+    text: str, x: float, scale: float, right_edge: float, *, edge: float = 0.03, small: float = 0.75
+) -> dict[str, float]:
+    """Where and how big a title must be to stay on one line inside the picture.
+
+    It keeps its place and shrinks to fit. Once it is down to `small`, it uses the
+    free space to its right first, and only then shrinks more. x, right_edge and
+    edge are fractions of the picture's width.
+    """
+    wide = title_width_pixels(text) / OUTPUT_WIDTH
+    in_place = 2 * min(x - edge, right_edge - x)
+    fitted = min(scale, in_place / wide)
+    if fitted < min(small, scale):
+        room = right_edge - edge
+        fitted = max(TITLE_MIN_SCALE, min(small, scale, room / wide))
+        x = max(x, edge + fitted * wide / 2)
+    # The box is only there to wrap words, so it is as wide as it can be.
+    return {"x": x, "scale": fitted, "width": 0.92}
+
+
 def escape_ass_text(value: str) -> str:
     """Escape text for one ASS dialogue event while retaining natural wraps."""
 

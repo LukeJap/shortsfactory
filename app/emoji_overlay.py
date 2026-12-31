@@ -23,6 +23,7 @@ import sys
 import urllib.request
 from pathlib import Path
 from typing import Any
+from encode_settings import FINAL
 from pipeline_paths import WORK_DIR
 
 try:
@@ -849,6 +850,12 @@ def parse_args() -> argparse.Namespace:
         default="",
         help="Optional persistent-title ASS path to burn below captions.",
     )
+    parser.add_argument(
+        "--speed",
+        type=float,
+        default=1.0,
+        help="Speed the picture up in this same encode. The sound is left for later.",
+    )
     return parser.parse_args()
 
 
@@ -959,6 +966,11 @@ def main() -> int:
         )
         filter_parts.append(emoji_filters)
 
+    speeding = abs(args.speed - 1.0) > 1e-9
+    if speeding:
+        filter_parts.append(f"{current}setpts=PTS/{args.speed:.6f}[fast]")
+        current = "[fast]"
+
     filter_complex = ";".join(filter_parts)
 
     command = [
@@ -979,16 +991,14 @@ def main() -> int:
         "-c:v",
         "libx264",
 
-        "-preset",
-        "faster",
-
-        "-crf",
-        "20",
+        *FINAL,
 
         "-c:a",
         "copy",
 
-        "-shortest",
+        # The sound still has its full length here when only the picture is
+        # sped up: sound effects are placed first, then it catches up.
+        *(() if speeding else ("-shortest",)),
 
         "-movflags",
         "+faststart",

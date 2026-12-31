@@ -218,7 +218,7 @@ class BatchClipsDialog(QDialog):
         layout.addWidget(self.status_label)
 
         self.bar = WaveProgressBar()
-        self.bar.setRange(0, 0)  # busy until the clip count is known
+        self.bar.setRange(0, 0)  # busy until the first scene is checked
         layout.addWidget(self.bar)
 
         self.log = QPlainTextEdit()
@@ -249,9 +249,10 @@ class BatchClipsDialog(QDialog):
 
     def set_progress(self, progress) -> None:
         self.status_label.setText(progress.label)
-        if progress.total:
-            self.bar.setRange(0, progress.total)
-            self.bar.setValue(min(progress.total, progress.ok + progress.failed))
+        share = progress.share_done(self._asked_for)
+        if share:
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(round(1000 * share))
 
     def show_result(self, result: dict) -> None:
         self._running = False
@@ -266,8 +267,8 @@ class BatchClipsDialog(QDialog):
             text += "."
             if 0 < result["total"] < self._asked_for:
                 text += (
-                    f" Only {counted(result['total'], 'good moment')} turned up this time "
-                    "without overlapping. Another go can find different ones."
+                    f" The AI only found {counted(result['total'], 'good moment')} here "
+                    "that don't overlap."
                 )
             text += f"\n{result['out_dir']}"
         elif status == "cancelled":

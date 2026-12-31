@@ -1,21 +1,7 @@
 """
-STEP 3 ("Smart Edit"): detects dead-air/long pauses in the transcript and
-renders a preview tight cut (short1_base.mp4 -> short1_tight.mp4),
-writing output/edit_plan.json. This is a preview pass -- apply_smart_edit.py
-(STEP 5) re-derives the authoritative cut list (merging in semantic +
-manual cuts and a pacing safety budget) and re-encodes again, reusing
-this stage's output only when the two cut lists end up identical.
-
-That reuse only fires if this stage's own cut list already reflects
-apply_smart_edit.py's "natural pacing guard" (its removal-budget/minimum-
-spacing cap) -- otherwise a render with no approved semantic/manual cuts
-still ends up computing two different cut lists (this stage's raw pause
-cuts vs. STEP 5's capped ones) and pays for a fully redundant second
-re-encode of the same clip. So this stage applies the exact same guard
-(apply_smart_edit.apply_automatic_cut_safety(), with an empty semantic
-list -- semantic_edit.py hasn't run yet at this point in the pipeline)
-to its own pause cuts before rendering, so the common case (no approved
-semantic/manual cuts) reliably matches and STEP 5 can skip its re-encode.
+STEP 3: finds dead air and long pauses in the transcript and writes them to
+output/edit_plan.json. apply_smart_edit.py (STEP 5) adds the repeated-word and
+hand-made cuts and makes the tightened video.
 """
 
 from __future__ import annotations
@@ -57,9 +43,6 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 
 INPUT_VIDEO = WORK_DIR / "rendered" / "short1_base.mp4"
-OUTPUT_VIDEO = WORK_DIR / "rendered" / "short1_tight.mp4"
-
-
 # ============================================================
 # SETTINGS
 # ============================================================
@@ -71,22 +54,6 @@ DEFAULT_KEEP_GAP_SECONDS = 0.42
 
 # Never create a tiny retained video segment.
 MIN_KEEP_SEGMENT = 0.15
-
-
-def run(command: list[str]) -> None:
-    print("Running:")
-    print(" ".join(command))
-    print()
-
-    result = subprocess.run(
-        command,
-        cwd=ROOT,
-    )
-
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"FFmpeg failed with exit code {result.returncode}"
-        )
 
 
 def get_video_duration(path: Path) -> float:
@@ -223,104 +190,6 @@ def cuts_to_keep_ranges(
     return keep_ranges
 
 
-def render_tight_edit(
-    keep_ranges: list[tuple[float, float]],
-) -> None:
-
-    if not keep_ranges:
-        raise RuntimeError(
-            "Smart editor produced no usable video ranges."
-        )
-
-    filters = []
-
-    video_outputs = []
-    audio_outputs = []
-
-    for index, (start, end) in enumerate(
-        keep_ranges
-    ):
-
-        video_label = f"v{index}"
-        audio_label = f"a{index}"
-
-        filters.append(
-            f"[0:v]"
-            f"trim=start={start}:end={end},"
-            f"setpts=PTS-STARTPTS"
-            f"[{video_label}]"
-        )
-
-        filters.append(
-            f"[0:a]"
-            f"atrim=start={start}:end={end},"
-            f"asetpts=PTS-STARTPTS"
-            f"[{audio_label}]"
-        )
-
-        video_outputs.append(
-            f"[{video_label}]"
-        )
-
-        audio_outputs.append(
-            f"[{audio_label}]"
-        )
-
-    concat_inputs = ""
-
-    for video, audio in zip(
-        video_outputs,
-        audio_outputs,
-    ):
-        concat_inputs += video + audio
-
-    filters.append(
-        f"{concat_inputs}"
-        f"concat=n={len(keep_ranges)}:"
-        f"v=1:a=1"
-        f"[vout][aout]"
-    )
-
-    filter_complex = ";".join(filters)
-
-    command = [
-        "ffmpeg",
-        "-y",
-        "-i",
-        str(INPUT_VIDEO),
-
-        "-filter_complex",
-        filter_complex,
-
-        "-map",
-        "[vout]",
-        "-map",
-        "[aout]",
-
-        "-c:v",
-        "libx264",
-        # Intermediate stage -- this output gets re-encoded again by
-        # later pipeline stages before delivery, so "veryfast" trades away
-        # rate-distortion optimization that would just be discarded.
-        "-preset",
-        "veryfast",
-        "-crf",
-        "20",
-
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-
-        "-movflags",
-        "+faststart",
-
-        str(OUTPUT_VIDEO),
-    ]
-
-    run(command)
-
-
 def main() -> int:
 
     print()
@@ -398,7 +267,7 @@ def main() -> int:
     )
 
     # Apply the same natural pacing guard STEP 5 (apply_smart_edit.py)
-    # will apply -- see the module docstring. No semantic cuts exist yet
+    # will apply. No semantic cuts exist yet
     # at this point in the pipeline, so this only ever trims pause cuts
     # for spacing/removal-budget reasons, the same as STEP 5 will when it
     # has no approved semantic/manual cuts to merge in either.
@@ -513,46 +382,6 @@ def main() -> int:
     print(
         f"Edit plan: "
         f"{EDIT_PLAN_PATH}"
-    )
-
-    if not cuts:
-
-        print()
-        print(
-            "No meaningful dead air detected."
-        )
-
-        print(
-            "Creating passthrough tight-edit video..."
-        )
-
-        command = [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(INPUT_VIDEO),
-            "-c",
-            "copy",
-            str(OUTPUT_VIDEO),
-        ]
-
-        run(command)
-
-    else:
-
-        print()
-        print(
-            "Rendering tightened clip..."
-        )
-
-        render_tight_edit(
-            keep_ranges
-        )
-
-    print()
-    print(
-        f"Tight edit created: "
-        f"{OUTPUT_VIDEO}"
     )
 
     print("Done.")

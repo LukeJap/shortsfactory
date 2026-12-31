@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import pytest
+
 from editor_asset_plan import load_editor_asset_plan, save_editor_asset_plan
 from editor_asset_plan import set_editor_plan_context
 from persistent_title import (
+    fit_title_on_one_line,
     persistent_title_ass,
     persistent_title_from_plan,
     persistent_title_state_from_plan,
     set_persistent_title_on_plan,
     set_persistent_title_transform_on_plan,
+    title_width_pixels,
     write_persistent_title_ass,
 )
 
@@ -77,10 +81,11 @@ def test_standard_export_passes_title_layer_without_any_preview_ui(monkeypatch):
     commands = []
     monkeypatch.setattr(render, "run_command", commands.append)
 
-    render.add_emoji_overlay(render.PERSISTENT_TITLE_ASS_PATH)
+    render.add_emoji_overlay(render.PERSISTENT_TITLE_ASS_PATH, 1.65)
 
     command = commands[0]
     assert "--title" in command
+    assert command[command.index("--speed") + 1] == "1.650000"
     assert render.path_for_command(render.PERSISTENT_TITLE_ASS_PATH) in command
     assert "YouTubeShortsMockOverlay" not in " ".join(command)
 
@@ -98,3 +103,21 @@ def test_a_new_clip_starts_without_the_last_clip_s_title_but_in_the_same_place()
     assert persistent_title_from_plan(plan) == ""
     set_persistent_title_on_plan(plan, "Another clip")
     assert persistent_title_state_from_plan(plan)["y"] == 0.3
+
+
+@pytest.mark.parametrize(
+    "title", ["Lie", "Krabby Secret Exposed", "Fighting for the Buns", "WWWWW MMMMM WWWWW"]
+)
+def test_a_title_fits_on_one_line_between_the_edge_and_the_emoji(title):
+    fitted = fit_title_on_one_line(title, x=0.3, scale=1.0, right_edge=0.67)
+
+    half = title_width_pixels(title) * fitted["scale"] / 1080 / 2
+    assert fitted["x"] - half >= 0.029
+    assert fitted["x"] + half <= 0.671
+    assert fitted["scale"] <= 1.0
+
+
+def test_a_title_only_moves_when_shrinking_is_not_enough():
+    assert fit_title_on_one_line("Lie", 0.3, 1.0, 0.67)["scale"] == 1.0
+    assert fit_title_on_one_line("Krabby Secret Exposed", 0.3, 1.0, 0.67)["x"] == 0.3
+    assert fit_title_on_one_line("WWWWW MMMMM WWWWW", 0.3, 1.0, 0.67)["x"] > 0.3

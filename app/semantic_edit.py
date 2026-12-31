@@ -1,7 +1,7 @@
 """
 STEP 4 of the render pipeline: proposes and verifies safe semantic cuts
-(e.g. repeated ideas, filler) via two local Ollama calls -- an initial
-proposal pass and a stricter second-pass verifier -- writing
+-- a phrase said twice in a row, or a filler like "um". The code finds them
+and the local AI says yes or no to each one, writing
 output/semantic_edit_plan.json. apply_smart_edit.py (STEP 5) merges
 approved cuts here with pause cuts and manual cuts into the final edit.
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -109,8 +110,12 @@ def call_ollama(
             "prompt": prompt,
             "stream": False,
             "format": "json",
+            "keep_alive": "10m",
             "options": {
                 "temperature": 0.1,
+                "num_predict": 160,  # room for a yes or no and one short reason
+                # The same size clip finding uses, so the model is not loaded again.
+                "num_ctx": max(4096, len(prompt) // 3 + 1500),
             },
         },
         timeout=semantic_ai_timeout_seconds(),
@@ -192,165 +197,6 @@ def write_plan(
             indent=2,
             ensure_ascii=False,
         )
-
-
-def build_timed_transcript(
-    words: list[dict],
-) -> str:
-
-    lines = []
-
-    for index, word in enumerate(words):
-
-        text = str(
-            word.get("word", "")
-        ).strip()
-
-        start = float(
-            word.get("start", 0)
-        )
-
-        end = float(
-            word.get("end", 0)
-        )
-
-        if not text:
-            continue
-
-        lines.append(
-            f"{index}: "
-            f"[{start:.2f}-{end:.2f}] "
-            f"{text}"
-        )
-
-    return "\n".join(lines)
-
-
-def build_prompt(
-    words: list[dict],
-    energy: str = "PUNCHY",
-) -> str:
-
-    transcript = build_timed_transcript(
-        words
-    )
-
-    return f"""
-You are the semantic jump-cut editor for a YouTube Shorts
-production system.
-
-You are analyzing a short spoken-video transcript.
-
-Your job is NOT to rewrite the dialogue.
-
-Your job is to identify portions of the EXISTING speech that could
-be removed to make the clip tighter while preserving the meaning,
-story, humor, context, and natural speech.
-
-The video may contain podcast conversation, interruptions,
-cross-talk, incomplete thoughts, or casual speech.
-
-==================================================
-IMPORTANT
-==================================================
-
-BE CONSERVATIVE.
-
-Only suggest a cut when the viewer loses little or no meaningful
-information by removing it.
-
-Good removal candidates:
-
-- a speaker immediately repeating the same idea
-- restarting a sentence and then saying it again
-- obvious verbal filler
-- abandoned sentence fragments that add no meaning
-- redundant setup
-- unnecessary repeated wording
-- conversational clutter that can be removed cleanly
-
-Do NOT remove:
-
-- unique facts
-- jokes or punchlines
-- reactions that matter
-- important context
-- changes of opinion
-- details needed to understand later speech
-- words merely because the grammar is informal
-- cross-talk merely because two people are speaking
-- anything you are uncertain about
-
-A Short should feel FAST but still natural.
-
-The selected edit style is {energy}. Even in PUNCHY or MAXIMUM mode,
-do not cut simply because a word or pause could technically be removed.
-Prefer complete, clearly redundant phrases over tiny micro-cuts.
-For LOW and PUNCHY, avoid isolated one-word removals.
-Preserve reactions, comedic timing, and natural conversational rhythm.
-
-Do not try to remove a certain amount of time.
-
-If nothing should be removed, return zero cuts.
-
-==================================================
-TIMESTAMP RULES
-==================================================
-
-Every word below has:
-
-WORD_INDEX
-[start-end]
-word
-
-All cuts MUST begin at the start timestamp of an existing word.
-
-All cuts MUST end at the end timestamp of an existing word.
-
-Never cut through the middle of a word.
-
-Prefer cutting complete phrases.
-
-Avoid creating sentence joins that would sound obviously broken.
-
-==================================================
-TRANSCRIPT
-==================================================
-
-{transcript}
-
-==================================================
-OUTPUT
-==================================================
-
-Return ONLY JSON using this structure:
-
-{{
-  "summary": "brief description of the editing opportunity",
-  "cuts": [
-    {{
-      "start_word_index": 0,
-      "end_word_index": 3,
-      "start": 0.0,
-      "end": 1.5,
-      "reason": "repeated idea",
-      "removed_text": "exact words being removed",
-      "confidence": 0.95
-    }}
-  ]
-}}
-
-Confidence must be between 0 and 1.
-
-Only suggest genuinely useful cuts.
-
-If there are no safe semantic cuts:
-
-{{
-  "summary": "The clip is already tightly spoken.",
-  "cuts": []
-}}
-""".strip()
 
 
 def validate_cuts(
@@ -725,6 +571,49 @@ def verify_cut(
     }
 
 
+_FILLERS = {"um", "umm", "uh", "uhh", "uhm", "erm"}
+_LONGEST_REPEAT = 8
+_MOST_PROPOSALS = 6
+
+
+def repeated_speech(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Phrases said twice in a row, and fillers like "um", as cuts to consider.
+
+    The local AI judges one repeat well but is poor at spotting them: asked to
+    find them it took up to 30 seconds and listed lines nobody repeated. Said
+    three times or more is a chant, which is the joke, so it stays.
+    """
+    said = [re.sub(r"[^a-z0-9']", "", str(word.get("word", "")).lower()) for word in words]
+    cuts: list[dict[str, Any]] = []
+    place = 0
+    while place < len(said) and len(cuts) < _MOST_PROPOSALS:
+        # "Uh-uh" is an answer, not a filler.
+        beside = said[max(0, place - 1) : place] + said[place + 1 : place + 2]
+        if said[place] in _FILLERS and not _FILLERS.intersection(beside):
+            cuts.append(
+                {"start_word_index": place, "end_word_index": place,
+                 "reason": "filler word", "confidence": 1.0}
+            )
+            place += 1
+            continue
+        for size in range(_LONGEST_REPEAT, 1, -1):
+            phrase = said[place : place + size]
+            if len(set(phrase)) < 2 or phrase != said[place + size : place + 2 * size]:
+                continue
+            after = place + 2 * size
+            while said[after : after + size] == phrase:
+                after += size
+            if after == place + 2 * size:
+                cuts.append(
+                    {"start_word_index": place, "end_word_index": place + size - 1,
+                     "reason": "said again straight after", "confidence": 1.0}
+                )
+            place = after - 1
+            break
+        place += 1
+    return cuts
+
+
 def main() -> int:
 
     print()
@@ -797,11 +686,19 @@ def main() -> int:
         )
         return 0
 
+    proposed_cuts = validate_cuts({"cuts": repeated_speech(words)}, words, profile)
+    if not proposed_cuts:
+        print("Nothing is said twice in a row, so there is nothing to check.")
+        write_plan(
+            summary="No repeated or filler words in this clip.",
+            proposed_cuts=[],
+            approved_cuts=[],
+            verification_results=[],
+        )
+        return 0
+
     print()
-    print(
-        "Analyzing speech for safe "
-        "semantic cuts..."
-    )
+    print("Checking the repeated words...")
 
     preflight_warning = semantic_ai_preflight_warning()
     if preflight_warning:
@@ -823,44 +720,6 @@ def main() -> int:
             warning=preflight_warning,
         )
         return 0
-
-    prompt = build_prompt(
-        words,
-        auto_cut_energy,
-    )
-
-    try:
-        result = call_ollama(
-            prompt
-        )
-    except Exception as exc:
-        warning = str(
-            exc
-        )
-        print()
-        print(
-            "WARNING: Semantic AI is unavailable for this render."
-        )
-        print(
-            warning
-        )
-        print(
-            "Continuing with pause and manual edits only."
-        )
-        write_plan(
-            summary="Semantic editing skipped for this render.",
-            proposed_cuts=[],
-            approved_cuts=[],
-            verification_results=[],
-            warning=warning,
-        )
-        return 0
-
-    proposed_cuts = validate_cuts(
-        result,
-        words,
-        profile,
-    )
 
     print()
     print(
@@ -963,13 +822,7 @@ def main() -> int:
     )
 
     write_plan(
-        summary=str(
-            result.get(
-                "summary",
-                "",
-            )
-            or ""
-        ),
+        summary=f"{len(approved_cuts)} of {len(proposed_cuts)} repeats cut.",
         proposed_cuts=proposed_cuts,
         approved_cuts=approved_cuts,
         verification_results=verification_results,

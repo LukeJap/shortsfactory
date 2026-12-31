@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 from typing import Any
 from pipeline_paths import WORK_DIR
+from encode_settings import IN_BETWEEN
 from safe_io import read_json_or_empty as load_json, write_text_atomic
 
 try:
@@ -709,14 +710,7 @@ def render_temporal_video(
             "[aout]",
             "-c:v",
             "libx264",
-            # Intermediate stage -- this output gets re-encoded again by
-            # later pipeline stages before delivery, so "veryfast" trades
-            # away rate-distortion optimization that would just be
-            # discarded.
-            "-preset",
-            "veryfast",
-            "-crf",
-            "20",
+            *IN_BETWEEN,
             "-c:a",
             "aac",
             "-b:a",

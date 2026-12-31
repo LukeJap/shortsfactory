@@ -4,10 +4,8 @@ STEP 5 of the render pipeline ("Combined Smart Edit"): merges pause cuts
 semantic_edit.py's semantic_edit_plan.json), and manual transcript cuts
 into one final cut list, applies a natural-pacing safety budget (caps how
 much automatic editing can remove and how tightly cuts can be spaced),
-and re-encodes short1_base.mp4 into short1_tight.mp4 -- unless the final
-cut list is identical to what auto_cut.py's own preview render already
-produced, in which case that file is reused instead of a redundant
-re-encode.
+and makes the tightened video, short1_tight.mp4, from short1_base.mp4.
+With nothing to cut it is a plain copy.
 """
 
 from __future__ import annotations
@@ -19,6 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 from pipeline_paths import WORK_DIR
+from encode_settings import IN_BETWEEN
 from safe_io import read_json_or_empty as load_json, write_text_atomic
 
 try:
@@ -1020,56 +1019,6 @@ def keep_segments_from_cuts(
     return keeps
 
 
-# Sub-frame precision doesn't matter for "is this the same edit" -- round
-# to milliseconds so float formatting differences between this script and
-# auto_cut.py (which round keep_ranges to 3 decimals when writing
-# edit_plan.json) never cause a false mismatch.
-KEEP_SEGMENT_COMPARISON_DECIMALS = 3
-
-
-def keep_segments_match_existing_tight_video(
-    keep_segments: list[tuple[float, float]],
-    pause_plan: dict[str, Any],
-) -> bool:
-    """
-    True if the final merged keep_segments this run computed are the same
-    as the pause-only keep_ranges auto_cut.py already rendered into
-    TIGHT_VIDEO (its own "ShortsFactory Smart Edit" stage, which always
-    runs before this one and never gets invalidated by it -- semantic_edit.py
-    in between changes no video file). When true, re-encoding here would
-    just reproduce the exact same output short1_tight.mp4 already has.
-    """
-
-    existing_ranges = pause_plan.get(
-        "keep_ranges",
-        [],
-    )
-
-    if not isinstance(existing_ranges, list):
-        return False
-
-    try:
-        existing = [
-            (
-                round(float(item["start"]), KEEP_SEGMENT_COMPARISON_DECIMALS),
-                round(float(item["end"]), KEEP_SEGMENT_COMPARISON_DECIMALS),
-            )
-            for item in existing_ranges
-        ]
-    except (TypeError, ValueError, KeyError):
-        return False
-
-    computed = [
-        (
-            round(start, KEEP_SEGMENT_COMPARISON_DECIMALS),
-            round(end, KEEP_SEGMENT_COMPARISON_DECIMALS),
-        )
-        for start, end in keep_segments
-    ]
-
-    return existing == computed
-
-
 def run(
     command: list[str],
 ) -> None:
@@ -1166,13 +1115,7 @@ def render_keep_segments(
         "[aout]",
         "-c:v",
         "libx264",
-        # Intermediate stage -- this output gets re-encoded again by
-        # later pipeline stages before delivery, so "veryfast" trades away
-        # rate-distortion optimization that would just be discarded.
-        "-preset",
-        "veryfast",
-        "-crf",
-        "20",
+        *IN_BETWEEN,
         "-c:a",
         "aac",
         "-b:a",
@@ -1504,31 +1447,8 @@ def retry_with_manual_cuts_only(
     return merged_cuts, keep_segments
 
 
-def render_or_reuse_tight_video(
-    keep_segments: list[Any],
-    pause_plan: dict[str, Any],
-) -> int | None:
-    """
-    Render the tight video from the final keep segments, unless a
-    TIGHT_VIDEO already rendered by the Smart Edit stage's pause-only cut
-    already matches these keep segments exactly (skip a redundant
-    re-encode in that case). Returns an error exit code on ffmpeg
-    failure, or None on success (whether reused or freshly rendered).
-    """
-    if TIGHT_VIDEO.exists() and keep_segments_match_existing_tight_video(
-        keep_segments,
-        pause_plan,
-    ):
-
-        log("")
-        log(
-            "Final keep segments are identical to the pause-only cut "
-            "already rendered by the Smart Edit stage -- reusing "
-            f"{TIGHT_VIDEO.name} instead of re-encoding it."
-        )
-
-        return None
-
+def render_tight_video(keep_segments: list[Any]) -> int | None:
+    """Make the tightened video. Returns FFmpeg's error code when it fails."""
     log("")
     log(
         "Rendering approved pause + semantic + manual transcript edits..."
@@ -1724,10 +1644,7 @@ def main() -> int:
 
             return 1
 
-    render_error = render_or_reuse_tight_video(
-        keep_segments,
-        pause_plan,
-    )
+    render_error = render_tight_video(keep_segments)
     if render_error is not None:
         return render_error
 

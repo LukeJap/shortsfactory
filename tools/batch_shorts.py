@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -53,7 +54,11 @@ from editor_asset_plan import (  # noqa: E402
     save_editor_asset_plan,
     set_editor_plan_context,
 )
+from canvas_config import OUTPUT_WIDTH  # noqa: E402
+from emoji_overlay import EMOJI_SIZE  # noqa: E402
 from persistent_title import (  # noqa: E402
+    fit_title_on_one_line,
+    persistent_title_state_from_plan,
     set_persistent_title_on_plan,
     set_persistent_title_transform_on_plan,
 )
@@ -216,6 +221,7 @@ def render_settings_payload(
     selection_start: float | None = None,
     selection_end: float | None = None,
     persistent_emoji_choice: dict[str, Any] | None = None,
+    transcript_quality: str = "",
 ) -> dict[str, Any]:
     payload = {key: profile[key] for key in RENDER_SETTINGS_KEYS if key in profile}
     if payload.get("caption_position_y") is None:
@@ -268,6 +274,10 @@ def render_settings_payload(
         payload["source_video"] = str(source)
         payload["selection_start"] = selection_start
         payload["selection_end"] = selection_end
+    if transcript_quality:
+        # Saved transcripts are kept apart by quality. Without this the export asks
+        # for the default one and listens to the whole episode again to make it.
+        payload["transcription_quality"] = transcript_quality
 
     return payload
 
@@ -279,6 +289,7 @@ def apply_profile(
     selection_start: float | None = None,
     selection_end: float | None = None,
     persistent_emoji_choice: dict[str, Any] | None = None,
+    transcript_quality: str = "",
 ) -> None:
     """Write output/render_settings.json from the locked profile plus this
     clip's selection. The profile is the roadmap's "locked editing profile":
@@ -294,8 +305,18 @@ def apply_profile(
             selection_start=selection_start,
             selection_end=selection_end,
             persistent_emoji_choice=persistent_emoji_choice,
+            transcript_quality=transcript_quality,
         )
     )
+
+
+def transcript_quality(transcript: Path) -> str:
+    """Which quality setting made this transcript, or "" when it doesn't say."""
+    try:
+        data = json.loads(transcript.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("quality") or "") if isinstance(data, dict) else ""
 
 
 def truncate_title_for_persistent_display(
@@ -323,6 +344,15 @@ def truncate_title_for_persistent_display(
     if " " in truncated:
         truncated = truncated.rsplit(" ", 1)[0]
     return truncated.rstrip()
+
+
+def title_right_edge(profile: dict[str, Any]) -> float:
+    """How far right a title may reach: up to the emoji beside it, if there is one."""
+    emoji = profile.get("persistent_emoji")
+    if not isinstance(emoji, dict) or not emoji.get("enabled"):
+        return 0.97
+    half = EMOJI_SIZE * float(emoji.get("scale") or 1.0) / 2 / OUTPUT_WIDTH
+    return min(0.97, float(emoji.get("position_x") or 1.0) - half - 0.02)
 
 
 def apply_persistent_title(
@@ -372,13 +402,14 @@ def apply_persistent_title(
 
     plan = set_persistent_title_on_plan(plan, display_title)
     if display_title and isinstance(transform, dict):
+        placed = persistent_title_state_from_plan({"persistent_title": transform})
         plan = set_persistent_title_transform_on_plan(
             plan,
-            x=transform.get("x"),
-            y=transform.get("y"),
-            width=transform.get("width"),
-            scale=transform.get("scale"),
+            y=placed["y"],
             active=True,
+            **fit_title_on_one_line(
+                display_title, placed["x"], placed["scale"], title_right_edge(profile)
+            ),
         )
     save_editor_asset_plan(plan)
 
@@ -406,14 +437,44 @@ def unique_slug(base: str, used: set[str]) -> str:
 # Subprocess runners
 # ---------------------------------------------------------------------
 
+# What each render.py step is doing, in plain words, and how much of a Short's
+# time has usually passed by then.
+STEP_WORDS = {
+    "1": ("cutting out the clip", 0),
+    "2": ("looking for pauses and repeats", 26),
+    "5": ("cutting out the pauses", 29),
+    "6": ("adding camera moves and effects", 37),
+    "9": ("adding captions and emojis", 68),
+    "10": ("adding sound effects", 97),
+}
+_STEP_RE = re.compile(r"^=== STEP (\d+): ")
+_CHECKED_RE = re.compile(r"Checked (scene|length) (\d+) of (\d+)")
+
+
+def step_line(line: str) -> str | None:
+    """What to tell the person watching when this line shows up in a step's log."""
+    if match := _STEP_RE.match(line):
+        words, percent = STEP_WORDS.get(match.group(1), ("", 0))
+        return f"  step {percent}%: {words}" if words else None
+    if match := _CHECKED_RE.search(line):
+        what, done, total = match.group(1), int(match.group(2)), int(match.group(3))
+        share = done / max(1, total)
+        if what == "scene":
+            return f"  step {round(60 * share)}%: checking scene {done} of {total}"
+        return f"  step {round(60 + 30 * share)}%: trying other lengths for the best ones"
+    return None
+
+
 def stream_subprocess(cmd: list[str], log_path: Path) -> int:
     """Run cmd, writing its merged stdout/stderr to log_path as it arrives
-    (so a long unattended run can be tailed), and return its exit code."""
+    (so a long unattended run can be tailed), and return its exit code.
+    Prints a short line whenever it starts something new."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w", encoding="utf-8") as log_file:
         process = subprocess.Popen(
             cmd,
             cwd=ROOT,
+            env={**os.environ, "PYTHONUNBUFFERED": "1"},
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -425,6 +486,8 @@ def stream_subprocess(cmd: list[str], log_path: Path) -> int:
         for line in process.stdout:
             log_file.write(line)
             log_file.flush()
+            if doing := step_line(line):
+                print(doing, flush=True)
         process.wait()
         return process.returncode
 
@@ -499,6 +562,7 @@ def render_one_clip(
     profile: dict[str, Any],
     phash: str,
     used_slugs: set[str],
+    quality: str = "",
 ) -> dict[str, Any]:
     title = str(candidate.get("title") or "").strip()
     start = str(candidate.get("start_timestamp") or "").strip()
@@ -604,6 +668,7 @@ def render_one_clip(
             selection_start=selection_start,
             selection_end=selection_end,
             persistent_emoji_choice=candidate.get("persistent_emoji"),
+            transcript_quality=quality,
         )
     except Exception as exc:  # profile write must never crash the batch
         entry["error"] = f"Could not write render_settings.json: {exc}"
@@ -776,6 +841,7 @@ def main(argv: list[str] | None = None) -> int:
     used_slugs: set[str] = set()
     results: list[dict[str, Any]] = []
     batch_start = time.monotonic()
+    quality = transcript_quality(transcript)
 
     for index, candidate in enumerate(candidates, start=1):
         results.append(
@@ -789,6 +855,7 @@ def main(argv: list[str] | None = None) -> int:
                 profile,
                 phash,
                 used_slugs,
+                quality=quality,
             )
         )
 

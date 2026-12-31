@@ -53,6 +53,7 @@ MIN_CONSENSUS_SAMPLES = 3
 # at (the point is filling space around the real content, not being
 # legible itself).
 DEFAULT_BLUR_SIGMA = 25.0
+BLUR_SHRINK = 4
 
 # 0.0-1.0 additional darkening of the blurred background (via eq=
 # brightness=-X) so it recedes behind the foreground content a bit more.
@@ -94,10 +95,15 @@ def build_portrait_filter_chain(
 
     background_dim = _clamp(background_dim, 0.0, 1.0)
 
+    # Blurred at a quarter of the size, then scaled back up: a blur this strong
+    # leaves no detail to lose, and there is a sixteenth of the picture to work on.
+    small_width = max(2, canvas_width // BLUR_SHRINK)
+    small_height = max(2, canvas_height // BLUR_SHRINK)
     background_chain = (
-        f"scale={canvas_width}:{canvas_height}:force_original_aspect_ratio=increase,"
-        f"crop={canvas_width}:{canvas_height},"
-        f"gblur=sigma={blur_sigma:.2f}"
+        f"scale={small_width}:{small_height}:force_original_aspect_ratio=increase,"
+        f"crop={small_width}:{small_height},"
+        f"gblur=sigma={blur_sigma / BLUR_SHRINK:.2f},"
+        f"scale={canvas_width}:{canvas_height}:flags=bicubic"
     )
     if background_dim > 0:
         background_chain += f",eq=brightness={-background_dim:.3f}"

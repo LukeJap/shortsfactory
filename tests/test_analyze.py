@@ -17,140 +17,6 @@ def _window(start, end, text):
     return analyze.CandidateWindow(start=start, end=end, text=text)
 
 
-def test_window_ranker_uses_shared_request_timeout(monkeypatch):
-    observed = {}
-
-    def fake_request_json(url, payload=None, timeout=10):
-        observed["url"] = url
-        observed["payload"] = payload
-        observed["timeout"] = timeout
-        return {"response": '{"selections": []}'}
-
-    monkeypatch.setattr(analyze, "request_json", fake_request_json)
-
-    assert analyze.call_ollama_window_ranker(
-        "http://127.0.0.1:11434",
-        "llama3.1:8b",
-        "rank these windows",
-        window_ids=["W001", "W002"],
-        selection_count=2,
-    ) == {"selections": []}
-    assert observed["timeout"] == analyze.REQUEST_TIMEOUT_SECONDS
-    assert observed["payload"]["options"]["temperature"] == 0
-    schema = observed["payload"]["format"]
-    assert schema["properties"]["selections"]["minItems"] == 2
-    assert schema["properties"]["selections"]["maxItems"] == 2
-    assert schema["properties"]["selections"]["items"]["properties"]["window_id"]["enum"] == [
-        "W001",
-        "W002",
-    ]
-
-
-def test_window_ranker_timeout_explains_that_ollama_took_too_long(monkeypatch):
-    def timed_out(*_args, **_kwargs):
-        raise TimeoutError("timed out")
-
-    monkeypatch.setattr(analyze, "request_json", timed_out)
-
-    try:
-        analyze.call_ollama_window_ranker(
-            "http://127.0.0.1:11434",
-            "llama3.1:8b",
-            "rank",
-            window_ids=["W001"],
-            selection_count=1,
-        )
-    except RuntimeError as exc:
-        assert str(exc) == "Ollama took too long to rank the clip candidates. Please try again."
-    else:
-        raise AssertionError("Expected the window-ranker timeout to be surfaced.")
-
-
-def test_window_ranker_prompt_uses_global_context_and_rejects_intro_material():
-    transcript = analyze.TranscriptData(
-        text=(
-            "[00:00:00 - 00:00:20] Theme music and title sequence. "
-            "[00:01:00 - 00:01:20] Maya discovers the missing key and the door opens."
-        ),
-        segments=[],
-    )
-    prompt = analyze.build_window_ranking_prompt(
-        transcript,
-        [
-            _window(0, 20, "Theme music and title sequence."),
-            _window(60, 80, "Maya discovers the missing key and the door opens."),
-        ],
-        target_clip_count=1,
-    )
-
-    assert "SOURCE CONTEXT" in prompt
-    assert "Theme music and title sequence" in prompt
-    assert "opening themes, title sequences, credits, recaps" in prompt
-    assert "specific event or payoff" in prompt
-
-
-def test_ranked_windows_keep_simple_schema_and_prefer_distinct_moments():
-    setup = _window(20, 40, "Maya arrives at the warehouse.")
-    overlapping_setup = _window(25, 45, "Maya arrives and looks around the warehouse.")
-    payoff = _window(80, 100, "Maya finds the key, opens the door, and everyone cheers.")
-    later_scene = _window(140, 160, "The robot spills paint and the team reacts.")
-    result = {
-        "selections": [
-            {"window_id": "W003", "score": 94, "reason": "door opens"},
-            {"window_id": "W001", "score": 78, "reason": "arrival"},
-            {"window_id": "W002", "score": 77, "reason": "same arrival"},
-            {"window_id": "W004", "score": 82, "reason": "paint spill"},
-        ]
-    }
-
-    parsed = analyze.ranked_windows_from_result(
-        result,
-        [setup, overlapping_setup, payoff, later_scene],
-    )
-    selected = analyze.select_distinct_ranked_windows(parsed, target_clip_count=3)
-
-    assert [window for window, _score, _reason in selected] == [payoff, setup, later_scene]
-
-
-def test_ranked_windows_keep_usable_lower_scored_real_scenes():
-    weak_but_real_scene = _window(20, 40, "Maya searches the empty warehouse.")
-    result = {
-        "selections": [
-            {
-                "window_id": "W001",
-                "score": 68,
-                "reason": "Maya searches the warehouse.",
-            }
-        ]
-    }
-
-    assert analyze.ranked_windows_from_result(result, [weak_but_real_scene]) == [
-        (weak_but_real_scene, 68, "Maya searches the warehouse.")
-    ]
-
-
-def test_backfill_prompt_excludes_already_selected_window_ids():
-    transcript = analyze.TranscriptData(text="A source transcript.", segments=[])
-    windows = [
-        _window(0, 20, "Theme title card."),
-        _window(20, 40, "Maya finds a key."),
-        _window(40, 60, "The door opens."),
-    ]
-
-    prompt = analyze.build_window_ranking_prompt(
-        transcript,
-        windows,
-        target_clip_count=1,
-        excluded_window_ids={"W001", "W002"},
-        response_count_override=1,
-    )
-
-    assert "Theme title card." not in prompt
-    assert "Maya finds a key." not in prompt
-    assert "The door opens." in prompt
-    assert "Do not omit weaker-but-usable real scenes" in prompt
-
-
 def test_beats_merge_segments_closer_than_the_gap_threshold():
     segments = [
         analyze.TranscriptSegment(start=0.0, end=2.0, text="Setup line one."),
@@ -328,163 +194,6 @@ def _stub_single_scorer(monkeypatch, calls=None):
     monkeypatch.setattr(analyze, "call_ollama_single_scorer", fake_single)
 
 
-def test_long_sources_are_ranked_in_chronological_batches_then_finalized(monkeypatch):
-    transcript = analyze.TranscriptData(text="Source context", segments=[])
-    windows = [_window(index * 60, index * 60 + 60, f"Scene {index}") for index in range(40)]
-    calls = []
-
-    def fake_ranker(_host, _model, _prompt, *, window_ids, selection_count, detailed=False):
-        calls.append((window_ids, selection_count))
-        return {
-            "selections": [
-                {"window_id": window_id, "score": 90 - index, "reason": window_id}
-                for index, window_id in enumerate(window_ids[:selection_count])
-            ]
-        }
-
-    monkeypatch.setattr(analyze, "call_ollama_window_ranker", fake_ranker)
-    single_calls = []
-    _stub_single_scorer(monkeypatch, single_calls)
-
-    ranked = analyze.rank_exact_minute_windows(
-        "http://127.0.0.1:11434", "llama3.1:8b", transcript, windows, target_clip_count=3
-    )
-
-    # Five cheap chronological batches, then one request per shortlisted window.
-    assert len(calls) == 5
-    assert [len(window_ids) for window_ids, _count in calls] == [8, 8, 8, 8, 8]
-    assert [count for _window_ids, count in calls] == [2, 2, 2, 2, 2]
-    assert len(single_calls) == 10
-    assert len(ranked) == 3
-    assert all(
-        analyze.MIN_CLIP_SECONDS <= window.duration_seconds <= analyze.MAX_CLIP_SECONDS
-        for window, _score, _reason in ranked
-    )
-
-
-def test_first_stage_timeout_retries_once_with_smaller_sub_batches(monkeypatch):
-    transcript = analyze.TranscriptData(text="Source context", segments=[])
-    windows = [_window(index * 60, index * 60 + 60, f"Scene {index}") for index in range(16)]
-    calls = []
-
-    def fake_ranker(_host, _model, _prompt, *, window_ids, selection_count, detailed=False):
-        calls.append((len(window_ids), selection_count))
-        if len(calls) == 1:
-            raise analyze.WindowRankingTimeout("timed out")
-        return {
-            "selections": [
-                {"window_id": window_id, "score": 90 - index, "reason": window_id}
-                for index, window_id in enumerate(window_ids[:selection_count])
-            ]
-        }
-
-    monkeypatch.setattr(analyze, "call_ollama_window_ranker", fake_ranker)
-    _stub_single_scorer(monkeypatch)
-
-    ranked = analyze.rank_exact_minute_windows(
-        "http://127.0.0.1:11434",
-        "llama3.1:8b",
-        transcript,
-        windows,
-        target_clip_count=2,
-    )
-
-    assert calls == [(8, 2), (4, 1), (4, 1), (8, 2)]
-    assert len(ranked) == 2
-
-
-def test_first_stage_prompts_use_compact_context(monkeypatch):
-    transcript = analyze.TranscriptData(text="episode context " * 2000, segments=[])
-    windows = [_window(index * 60, index * 60 + 60, f"Scene {index}") for index in range(16)]
-    prompts = []
-
-    def fake_ranker(_host, _model, prompt, *, window_ids, selection_count, detailed=False):
-        prompts.append(prompt)
-        return {
-            "selections": [
-                {"window_id": window_id, "score": 80 - index, "reason": window_id}
-                for index, window_id in enumerate(window_ids[:selection_count])
-            ]
-        }
-
-    monkeypatch.setattr(analyze, "call_ollama_window_ranker", fake_ranker)
-    single_calls = []
-    _stub_single_scorer(monkeypatch, single_calls)
-
-    analyze.rank_exact_minute_windows(
-        "http://127.0.0.1:11434",
-        "llama3.1:8b",
-        transcript,
-        windows,
-        target_clip_count=2,
-    )
-
-    assert len(prompts) == 2
-    assert all(len(prompt) < 9_000 for prompt in prompts)
-    # Per-candidate prompts carry no episode context at all -- the fixed
-    # rubric/calibration text is a few hundred chars; a real leak of the
-    # ~34,000-char transcript would blow well past this.
-    assert single_calls and all(len(prompt) < 3_000 for prompt in single_calls)
-
-
-def test_rank_request_returns_partial_results_above_minimum_count(monkeypatch, capsys):
-    transcript = analyze.TranscriptData(text="Context", segments=[])
-    windows = [_window(0, 60, "A complete scene."), _window(60, 120, "Another scene.")]
-    monkeypatch.setattr(
-        analyze,
-        "call_ollama_window_ranker",
-        lambda *_args, **_kwargs: {
-            "selections": [{"window_id": "W001", "score": 90, "reason": "scene"}]
-        },
-    )
-
-    ranked = analyze.rank_window_request(
-        "http://127.0.0.1:11434",
-        "llama3.1:8b",
-        transcript,
-        windows,
-        2,
-        request_label="test batch",
-        context_max_chars=100,
-        minimum_count=1,
-    )
-
-    assert len(ranked) == 1
-    assert "WARNING" in capsys.readouterr().out
-
-
-def test_rank_request_raises_shortfall_below_minimum_count(monkeypatch):
-    transcript = analyze.TranscriptData(text="Context", segments=[])
-    windows = [_window(0, 60, "A complete scene."), _window(60, 120, "Another scene.")]
-    monkeypatch.setattr(
-        analyze,
-        "call_ollama_window_ranker",
-        lambda *_args, **_kwargs: {
-            "selections": [{"window_id": "W001", "score": 90, "reason": "scene"}]
-        },
-    )
-
-    try:
-        analyze.rank_window_request(
-            "http://127.0.0.1:11434",
-            "llama3.1:8b",
-            transcript,
-            windows,
-            2,
-            request_label="test batch",
-            context_max_chars=100,
-            minimum_count=2,
-        )
-    except analyze.WindowRankingShortfall as exc:
-        assert "returned 1 valid selections" in str(exc)
-        assert "expected 2" in str(exc)
-        assert exc.request_label == "test batch"
-        assert exc.requested == 2
-        assert exc.returned == 1
-    else:
-        raise AssertionError("Expected a below-minimum ranking result to raise WindowRankingShortfall.")
-
-
 def _segment(start, end, text):
     return analyze.TranscriptSegment(start=start, end=end, text=text)
 
@@ -555,138 +264,6 @@ def test_candidate_clips_apply_leeway_only_when_segments_are_supplied():
     assert with_segments[0]["duration_seconds"] == 61.5
 
 
-def test_first_stage_batch_returns_empty_list_when_retry_also_empty(monkeypatch):
-    transcript = analyze.TranscriptData(text="Source context", segments=[])
-    batch = [_window(index * 60, index * 60 + 60, f"Scene {index}") for index in range(8)]
-
-    def always_empty(_host, _model, _prompt, *, window_ids, selection_count, detailed=False):
-        return {"selections": []}
-
-    monkeypatch.setattr(analyze, "call_ollama_window_ranker", always_empty)
-
-    ranked = analyze.rank_first_stage_batch(
-        "http://127.0.0.1:11434",
-        "llama3.1:8b",
-        transcript,
-        batch,
-        selection_count=2,
-        batch_number=1,
-        batch_total=1,
-    )
-
-    assert ranked == []
-
-
-def test_exact_minute_windows_survive_one_empty_batch_out_of_four(monkeypatch):
-    transcript = analyze.TranscriptData(text="Source context", segments=[])
-    windows = [_window(index * 60, index * 60 + 60, f"Scene {index}") for index in range(32)]
-    failing_scenes = {f"Scene {index}" for index in range(8, 16)}
-
-    def fake_ranker(_host, _model, prompt, *, window_ids, selection_count, detailed=False):
-        if any(scene in prompt for scene in failing_scenes):
-            return {"selections": []}
-        return {
-            "selections": [
-                {"window_id": window_id, "score": 90 - index, "reason": window_id}
-                for index, window_id in enumerate(window_ids[:selection_count])
-            ]
-        }
-
-    monkeypatch.setattr(analyze, "call_ollama_window_ranker", fake_ranker)
-
-    ranked = analyze.rank_exact_minute_windows(
-        "http://127.0.0.1:11434", "llama3.1:8b", transcript, windows, target_clip_count=3
-    )
-
-    assert len(ranked) == 3
-    assert all(
-        analyze.MIN_CLIP_SECONDS <= window.duration_seconds <= analyze.MAX_CLIP_SECONDS
-        for window, _score, _reason in ranked
-    )
-    for index, (window, _score, _reason) in enumerate(ranked):
-        for other_window, _other_score, _other_reason in ranked[index + 1 :]:
-            overlap = max(
-                0.0, min(window.end, other_window.end) - max(window.start, other_window.start)
-            )
-            assert overlap == 0.0
-
-
-def test_rank_request_logs_raw_response_when_no_selections_parse(monkeypatch, capsys):
-    transcript = analyze.TranscriptData(text="Context", segments=[])
-    windows = [_window(0, 60, "A complete scene.")]
-
-    def fake_request_json(url, payload=None, timeout=10):
-        return {"response": '{"selections": [{"window_id": "W999", "score": 1, "reason": "bad id"}]}'}
-
-    monkeypatch.setattr(analyze, "request_json", fake_request_json)
-
-    ranked = analyze.rank_window_request(
-        "http://127.0.0.1:11434",
-        "llama3.1:8b",
-        transcript,
-        windows,
-        1,
-        request_label="test batch",
-        context_max_chars=100,
-        minimum_count=0,
-    )
-
-    assert ranked == []
-    output = capsys.readouterr().out
-    assert "raw model response" in output
-    assert "W999" in output
-
-
-def test_window_ranker_unparseable_response_surfaces_raw_text(monkeypatch):
-    def fake_request_json(url, payload=None, timeout=10):
-        return {"response": "not json at all, garbled model output"}
-
-    monkeypatch.setattr(analyze, "request_json", fake_request_json)
-
-    try:
-        analyze.call_ollama_window_ranker(
-            "http://127.0.0.1:11434",
-            "llama3.1:8b",
-            "rank",
-            window_ids=["W001"],
-            selection_count=1,
-        )
-    except RuntimeError as exc:
-        assert "garbled model output" in str(exc)
-    else:
-        raise AssertionError("Expected unparseable JSON to raise with the raw text attached.")
-
-
-def test_window_ranker_payload_sets_context_window_and_keep_alive(monkeypatch):
-    observed = {}
-
-    def fake_request_json(url, payload=None, timeout=10):
-        observed["payload"] = payload
-        return {"response": '{"selections": []}'}
-
-    monkeypatch.setattr(analyze, "request_json", fake_request_json)
-
-    analyze.call_ollama_window_ranker(
-        "http://127.0.0.1:11434",
-        "llama3.1:8b",
-        "rank these windows",
-        window_ids=["W001", "W002"],
-        selection_count=2,
-    )
-
-    assert observed["payload"]["keep_alive"] == "10m"
-    assert observed["payload"]["options"]["num_ctx"] == analyze.RANKING_NUM_CTX
-    assert observed["payload"]["options"]["num_predict"] == analyze.ranking_num_predict(2)
-
-
-def test_num_predict_scales_and_num_ctx_grows_only_for_long_prompts():
-    assert analyze.ranking_num_predict(12) == 256 + 120 * 12
-    assert analyze.ranking_num_predict(12) > analyze.ranking_num_predict(2)
-    assert analyze.ranking_num_ctx(2_000, analyze.ranking_num_predict(2)) == 8192
-    assert analyze.ranking_num_ctx(22_664, analyze.ranking_num_predict(12)) == 8192
-    assert analyze.ranking_num_ctx(500_000, 1_000) == 8192
-
-
 def _selections_json(count):
     import json as _json
 
@@ -703,12 +280,14 @@ def _selections_json(count):
 
 def _ranker_with_response(monkeypatch, text, count):
     monkeypatch.setattr(analyze, "request_json", lambda *a, **k: {"response": text})
-    return analyze.call_ollama_window_ranker(
+    return analyze.post_for_selections(
         "http://127.0.0.1:11434",
         "llama3.1:8b",
-        "rank",
-        window_ids=[f"W{i:03d}" for i in range(1, 13)],
+        "name these",
+        {},
+        num_predict=100,
         selection_count=count,
+        purpose="clip-titling",
     )
 
 
@@ -750,25 +329,6 @@ def _detailed_selection(window_id, h, s, p, k, title="", hook=""):
         "title": title,
         "hook": hook,
     }
-
-
-def test_rubric_sub_scores_sum_in_python_and_highest_total_wins():
-    windows = [
-        _window(0, 30, "Krabs signs the booth rental agreement."),
-        _window(60, 90, "Plankton shares the secret recipe."),
-    ]
-    result = {
-        "selections": [
-            _detailed_selection("W001", 10, 10, 10, 10),
-            {**_detailed_selection("W002", 25, 20, 22, 18), "score": 5},
-        ]
-    }
-
-    ranked = analyze.ranked_windows_from_result(result, windows)
-    ranked.sort(key=lambda item: -item[1])
-
-    assert [score for _w, score, _r in ranked] == [85, 40]
-    assert ranked[0][0] is windows[1]
 
 
 def _ranked_pair():
@@ -878,40 +438,9 @@ def test_titling_prompt_contains_only_the_selected_clips():
     assert "W001" in prompt and "W002" in prompt and "W003" not in prompt
 
 
-def test_detailed_schema_has_only_rubric_fields():
-    schema = analyze.window_ranking_json_schema(["W001"], 1, detailed=True)
-    props = schema["properties"]["selections"]["items"]["properties"]
-
-    assert set(props) == {"window_id", "hook_strength", "self_contained", "payoff", "peak"}
-
-
 def test_request_timeout_scales_with_num_predict_and_never_drops_below_180():
     assert analyze.ranking_timeout(100) == analyze.REQUEST_TIMEOUT_SECONDS == 180
     assert analyze.ranking_timeout(3136) == 3136 // 5 + 60
-
-
-def test_final_pass_gets_at_most_24_candidates_chosen_by_first_stage_score(monkeypatch):
-    transcript = analyze.TranscriptData(text="Source", segments=[])
-    windows = [_window(index * 60, index * 60 + 60, f"Scene {index}") for index in range(80)]
-    calls = []
-
-    def fake_ranker(_host, _model, _prompt, *, window_ids, selection_count, detailed=False):
-        calls.append((len(window_ids), selection_count, detailed))
-        return {
-            "selections": [
-                {"window_id": window_id, "score": 90 - index, "reason": window_id}
-                for index, window_id in enumerate(window_ids[:selection_count])
-            ]
-        }
-
-    monkeypatch.setattr(analyze, "call_ollama_window_ranker", fake_ranker)
-    single_calls = []
-    _stub_single_scorer(monkeypatch, single_calls)
-
-    analyze.rank_exact_minute_windows("h", "m", transcript, windows, target_clip_count=6)
-
-    assert all(detailed is False for _n, _c, detailed in calls)
-    assert 0 < len(single_calls) <= analyze.FINAL_POOL_MAX_CANDIDATES
 
 
 def test_duration_quota_limits_long_clips_to_half():
@@ -1005,35 +534,6 @@ def test_rubric_sub_scores_are_persisted_on_each_candidate_clip():
     for field, value in sub_scores.items():
         assert clips[0][field] == value
     assert not any(field in clips[1] for field in analyze.RUBRIC_FIELDS)
-
-
-def _trim_pool(starts_scores, region_count=6, source=600.0):
-    pool = [(_window(start, start + 30, f"w{start}"), score, "") for start, score in starts_scores]
-    return analyze.trim_shortlist_by_region(pool, region_count, source)
-
-
-def test_trim_keeps_every_region_that_has_candidates_and_honors_the_cap():
-    # 40 strong candidates in the first half, 6 weak ones in the last region.
-    early = [(index * 10.0, 90 - index % 5) for index in range(40)]
-    late = [(520.0 + index * 10.0, 20) for index in range(6)]
-
-    kept = _trim_pool(early + late)
-
-    assert len(kept) == analyze.FINAL_POOL_MAX_CANDIDATES
-    assert any(window.start >= 500 for window, _s, _r in kept)
-    assert [w.start for w, _s, _r in kept] == sorted(w.start for w, _s, _r in kept)
-
-
-def test_trim_fills_the_pool_when_all_candidates_sit_in_one_region():
-    kept = _trim_pool([(index * 2.0, 50 + index % 7) for index in range(40)])
-
-    assert len(kept) == analyze.FINAL_POOL_MAX_CANDIDATES
-
-
-def test_trim_leaves_a_small_shortlist_untouched():
-    kept = _trim_pool([(0.0, 50), (300.0, 60)])
-
-    assert len(kept) == 2
 
 
 def test_cli_clip_line_shows_title_and_hook_not_the_reason(monkeypatch, capsys):
@@ -1338,24 +838,6 @@ def test_target_of_ten_clips_produces_ten_regions():
 
 # ---- Task 6: positional scoring bias -------------------------------------
 
-def test_detailed_example_block_is_not_a_descending_ranking():
-    import json as _json
-    import re as _re
-
-    body = analyze.DETAILED_EXAMPLE_BLOCK
-    entries = _json.loads(body[body.index("{"):])["selections"]
-    totals = [sum(entry[f] for f in analyze.RUBRIC_FIELDS) for entry in entries]
-
-    assert totals[1] > totals[0]
-    # The dimensions disagree with each other inside and across entries.
-    for field in analyze.RUBRIC_FIELDS:
-        assert entries[0][field] != entries[1][field]
-    assert max(entries[0][f] for f in analyze.RUBRIC_FIELDS) > 2 * min(
-        entries[0][f] for f in analyze.RUBRIC_FIELDS
-    )
-    assert _re.search(r"arbitrary", body)
-
-
 def test_final_pass_scores_one_candidate_per_request_independent_of_seed(monkeypatch):
     transcript = analyze.TranscriptData(text="Source context", segments=[])
     windows = [_window(i * 100, i * 100 + 60, f"Scene {i}") for i in range(8)]
@@ -1388,8 +870,8 @@ def test_failed_single_request_scores_that_candidate_zero_and_continues(monkeypa
         if "Scene 2" in prompt:
             raise RuntimeError("boom")
         if "Scene 3" in prompt:
-            return {"self_contained": 5}  # missing payoff/peak -- incomplete
-        return {field: 10 for field in analyze.MODEL_RUBRIC_FIELDS}
+            return {"scores": [5]}  # missing payoff/peak -- incomplete
+        return {"scores": [10, 10, 10]}
 
     monkeypatch.setattr(analyze, "call_ollama_single_scorer", flaky)
 
@@ -1411,7 +893,7 @@ def test_single_scorer_num_ctx_is_small_and_independent_of_pool(monkeypatch):
         analyze,
         "request_json",
         lambda url, payload=None, timeout=10: seen.append(payload) or {
-            "response": '{"hook_strength":1,"self_contained":2,"payoff":3,"peak":4}'
+            "response": "[2, 3, 4]"
         },
     )
 
@@ -1419,12 +901,12 @@ def test_single_scorer_num_ctx_is_small_and_independent_of_pool(monkeypatch):
         result = analyze.call_ollama_single_scorer(
             "http://h", "m", analyze.build_single_window_prompt(_window(0, 30, text))
         )
-        assert result["peak"] == 4
+        assert result["scores"] == [2, 3, 4]
 
-    assert [p["options"]["num_ctx"] for p in seen] == [analyze.SINGLE_SCORE_NUM_CTX] * 2
-    assert analyze.SINGLE_SCORE_NUM_CTX <= 2048
+    # One size for every request, or Ollama loads the model again in between.
+    assert [p["options"]["num_ctx"] for p in seen] == [analyze.RANKING_NUM_CTX] * 2
     assert all(p["options"]["temperature"] == 0 and p["keep_alive"] for p in seen)
-    assert "window_id" not in seen[0]["format"]["properties"]
+    assert seen[0]["format"]["type"] == "array"
 
 
 # ---- Task 8: anchored rubric + first-stage tie-break ---------------------
@@ -1475,8 +957,7 @@ def test_hook_strength_empty_first_line_scores_zero():
 
 def test_single_window_schema_has_three_fields_but_persisted_candidate_has_four():
     schema = analyze.single_window_json_schema()
-    assert set(schema["properties"]) == set(analyze.MODEL_RUBRIC_FIELDS)
-    assert "hook_strength" not in schema["properties"]
+    assert schema["minItems"] == schema["maxItems"] == len(analyze.MODEL_RUBRIC_FIELDS) == 3
 
     windows = [_window(0, 30, "Toast is ready! Everyone come sit down.")]
     sub_scores = {"hook_strength": 8, "self_contained": 19, "payoff": 23, "peak": 22}
@@ -1492,7 +973,7 @@ def test_hook_strength_added_to_total_only_when_model_fields_are_complete(monkey
     monkeypatch.setattr(
         analyze,
         "call_ollama_single_scorer",
-        lambda *_a: {"self_contained": 10, "payoff": 10, "peak": 10},
+        lambda *_a: {"scores": [10, 10, 10]},
     )
     (_window_out, score, reason) = analyze.score_windows_individually(
         "h", "m", windows, seed=1
@@ -1555,64 +1036,6 @@ def test_mid_calibration_anchor_sits_inside_the_real_score_distribution():
     assert "payoff=6" in block
 
 
-def test_tied_rubric_totals_break_by_first_stage_score(monkeypatch):
-    transcript = analyze.TranscriptData(text="Source context", segments=[])
-    windows = [_window(index * 60, index * 60 + 60, f"Scene {index}") for index in range(16)]
-    monkeypatch.setattr(analyze, "title_selected_clips", lambda _h, _m, ranked: ranked)
-
-    batch_calls = []
-
-    def fake_ranker(_host, _model, _prompt, *, window_ids, selection_count, detailed=False):
-        batch_calls.append(window_ids)
-        if len(batch_calls) == 1:
-            # windows[0], windows[1]: low first-stage score for the tied window.
-            selections = [("W001", 20), ("W002", 10)]
-        else:
-            # windows[8], windows[9]: high first-stage score for the tied window.
-            selections = [("W001", 90), ("W002", 10)]
-        return {
-            "selections": [
-                {"window_id": window_id, "score": score, "reason": window_id}
-                for window_id, score in selections
-            ]
-        }
-
-    def fake_single(_host, _model, prompt):
-        match = re.search(r"Scene (\d+)", prompt)
-        index = int(match.group(1))
-        value = 20 if index in (0, 8) else 1
-        return {field: value for field in analyze.RUBRIC_FIELDS}
-
-    monkeypatch.setattr(analyze, "call_ollama_window_ranker", fake_ranker)
-    monkeypatch.setattr(analyze, "call_ollama_single_scorer", fake_single)
-
-    ranked = analyze.rank_exact_minute_windows(
-        "h", "m", transcript, windows, target_clip_count=2
-    )
-
-    # windows[0] and windows[8] tie on rubric total (62). windows[8] has the
-    # higher first-stage score (90 vs 20) despite starting later, so it must
-    # rank first -- proving the tie-break uses first-stage score rather than
-    # falling straight through to start time.
-    starts = [window.start for window, _score, _reason in ranked]
-    assert starts == [480.0, 0.0]
-
-
-def test_shuffled_ids_map_back_to_the_true_windows():
-    windows = [_window(i * 100, i * 100 + 60, f"Scene {i}") for i in range(6)]
-    order, _seed = analyze.shuffled_for_final_pass(windows, 5)
-    result = {
-        "selections": [
-            _detailed_selection(f"W{i:03d}", i, i, i, i) for i in range(1, 7)
-        ]
-    }
-
-    ranked = analyze.ranked_windows_from_result(result, order)
-
-    assert [w for w, _s, _r in ranked] == order
-    assert sorted(w.start for w, _s, _r in ranked) == [w.start for w in windows]
-
-
 def test_sub_scores_survive_normalization_into_analysis_candidates():
     windows = [_window(0, 30, "You both signed it.")]
     sub_scores = {"hook_strength": 21, "self_contained": 19, "payoff": 23, "peak": 22}
@@ -1656,24 +1079,6 @@ def test_persistent_emoji_absent_when_no_match_survives_as_absent():
 
     normalized = analyze.normalize_candidate_clips(clips, windows, {})
     assert "persistent_emoji" not in normalized[0]
-
-
-def test_detailed_request_without_sub_scores_logs_a_warning(monkeypatch):
-    logs = []
-    monkeypatch.setattr(analyze, "log", logs.append)
-    monkeypatch.setattr(
-        analyze,
-        "call_ollama_window_ranker",
-        lambda *a, **k: {"selections": [{"window_id": "W001", "score": 80, "reason": "x"}]},
-    )
-    transcript = analyze.TranscriptData(text="ctx", segments=[])
-
-    analyze.rank_window_request(
-        "h", "m", transcript, [_window(0, 30, "Scene 1")], 1,
-        request_label="final", context_max_chars=1000, detailed=True,
-    )
-
-    assert any("without any" in line and "WARNING" in line for line in logs)
 
 
 # ---- Signature style, round 3, item 6: per-clip persistent emoji ----------
@@ -2002,3 +1407,54 @@ def test_candidate_records_title_provenance_for_every_source():
     assert whole["title_source"] == "hook"
 
     assert clip_for("", "")["title_source"] == "placeholder"
+
+
+def _moments(monkeypatch, transcript_windows, scores, clips):
+    asked = []
+
+    def scorer(_host, _model, windows, _seed=None):
+        asked.append([(w.start, w.end) for w in windows])
+        out = []
+        for w in windows:
+            reason = analyze.RankedReason("")
+            reason.sub_scores = {"peak": 1}
+            out.append((w, scores.get((w.start, w.end), 10), reason))
+        return out
+
+    monkeypatch.setattr(analyze, "score_windows_individually", scorer)
+    monkeypatch.setattr(analyze, "title_selected_clips", lambda _h, _m, ranked: ranked)
+    monkeypatch.setattr(
+        analyze, "add_persistent_emoji_to_selected_clips", lambda _h, _m, ranked: ranked
+    )
+    transcript = analyze.TranscriptData(
+        text="", segments=[analyze.TranscriptSegment(0.0, 1000.0, "words")]
+    )
+    ranked = analyze.rank_exact_minute_windows("h", "m", transcript, transcript_windows, clips)
+    return asked, [(w.start, w.end) for w, _s, _r in ranked]
+
+
+def test_each_moment_is_judged_once_and_only_the_best_try_other_lengths(monkeypatch):
+    windows = [_window(s, s + n, f"Scene at {s}") for s in range(0, 1000, 100) for n in (20, 50, 80)]
+    asked, picked = _moments(monkeypatch, windows, {(300, 350): 90, (300, 380): 95}, 1)
+
+    assert asked[0] == [(s, s + 50) for s in range(0, 1000, 100)]
+    assert len(asked[1]) == 2 * (1 + analyze.EXTRA_MOMENTS_TRIED)
+    assert picked == [(300, 380)]
+
+
+def test_openings_seconds_apart_are_one_scene_led_by_the_stronger_line():
+    weak = _window(10, 60, "Um.")
+    strong = _window(13, 60, "Who stole the last krabby patty?")
+    later = _window(40, 90, "Um.")
+
+    assert analyze.one_per_scene([weak, strong, later]) == [strong, later]
+
+
+def test_when_too_few_clips_fit_the_gaps_are_searched(monkeypatch):
+    early = [_window(10, end, "a") for end in (40, 70, 100)]
+    late = [_window(60, end, "b") for end in (80, 110, 140)]
+    monkeypatch.setattr(analyze, "EXTRA_MOMENTS_TRIED", -2)
+    asked, picked = _moments(monkeypatch, early + late, {(60, 110): 90}, 2)
+
+    assert asked == [[(10, 70), (60, 110)], [(10, 40)]]
+    assert sorted(picked) == [(10, 40), (60, 110)]

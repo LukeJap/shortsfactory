@@ -425,6 +425,16 @@ def candidate_score(
     return score
 
 
+def sharp_band(settings: dict[str, Any]) -> tuple[str, str]:
+    """Where the sharp picture sits between the blurred parts, top and bottom."""
+    try:
+        top = float(settings["source_band_top_frac"])
+        bottom = float(settings["source_band_bottom_frac"])
+    except (KeyError, TypeError, ValueError):
+        return "0", "1"
+    return (f"{top:.6f}", f"{bottom:.6f}") if 0 <= top < bottom <= 1 else ("0", "1")
+
+
 def classify_motion_shots(
     duration: float,
 ) -> list[dict[str, Any]]:
@@ -449,6 +459,8 @@ def classify_motion_shots(
                 str(MOTION_SCENE_PLAN),
                 "--output",
                 str(MOTION_SHOT_PLAN),
+                "--band",
+                *sharp_band(load_render_settings()),
             ],
             cwd=ROOT,
             check=True,

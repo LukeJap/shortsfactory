@@ -16,12 +16,12 @@ Codex, then Claude), directed by Luke.
 | 1 | Cuts the clip out, makes it vertical, adds the blurred background and color | `render.py`, `base_video_polish.py` |
 | 2 | Gets the words for that clip | `subtitles.py` |
 | 3 | Finds silence to cut | `auto_cut.py` |
-| 4 | Finds repeated words to cut (Ollama) | `semantic_edit.py` |
+| 4 | Finds phrases said twice in a row and fillers like "um". Ollama says yes or no to each | `semantic_edit.py` |
 | 5 | Makes all the cuts at once, yours included | `apply_smart_edit.py` |
 | 6 | Lines the words up again after the cuts, adds camera movement, effects and freezes | `subtitles.py`, `motion_and_fx.py`, `temporal_edit.py` |
 | 7 | Builds the captions and chooses emoji | `make_captions.py` |
-| 8, 9 | Draws the captions and emoji on the video | `emoji_overlay.py` |
-| 10 | Adds sound effects | `sfx_engine.py` |
+| 8, 9 | Draws the title, captions and emoji on the video, and speeds the picture up | `emoji_overlay.py` |
+| 10 | Adds sound effects, then speeds the sound up to match | `sfx_engine.py`, `render.py` |
 | 11 | Puts the finished file in `output/rendered/` | `render.py`, `render_archive.py` |
 
 Music goes on last (`music_overlay.py`).
@@ -46,6 +46,9 @@ Music goes on last (`music_overlay.py`).
 | The settings the "Make 10 finished Shorts" button uses | `profiles/signature.json`. It uses these, not the sliders in the window |
 | The narrator | `app/recap_media/orpheus_provider.py` |
 | What the app says when a step is left out of a video | `app/render_problems.py` |
+| How the title is placed and kept to one line | `app/persistent_title.py` |
+| Video quality against speed | `app/encode_settings.py` |
+| What the batch window says while it works | `STEP_WORDS` in `tools/batch_shorts.py` |
 | Which AI model is used | `app/ollama_config.py` |
 
 ## The folders

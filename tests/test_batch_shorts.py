@@ -119,6 +119,32 @@ def test_render_settings_payload_carries_clip_selection_for_transcript_reuse():
     assert payload["selection_end"] == 280.5
 
 
+def test_the_batch_asks_for_the_transcript_it_was_given(tmp_path):
+    # Without this the export looked for another quality, found none and
+    # listened to the whole episode again, about ten minutes a batch.
+    transcript = tmp_path / "episode.json"
+    transcript.write_text('{"quality": "ACCURATE", "words": []}', encoding="utf-8")
+
+    quality = batch_shorts.transcript_quality(transcript)
+
+    assert quality == "ACCURATE"
+    payload = batch_shorts.render_settings_payload({}, transcript_quality=quality)
+    assert payload["transcription_quality"] == "ACCURATE"
+    transcript.write_text("not json", encoding="utf-8")
+    assert batch_shorts.transcript_quality(transcript) == ""
+
+
+def test_log_lines_become_plain_words_for_the_window():
+    say = batch_shorts.step_line
+    assert say("=== STEP 9: Rendering captions and full-color emoji overlays ===") == (
+        "  step 68%: adding captions and emojis"
+    )
+    assert say("Checked scene 6 of 12") == "  step 30%: checking scene 6 of 12"
+    assert say("Checked length 5 of 10") == "  step 75%: trying other lengths for the best ones"
+    assert say("=== STEP 10.5: Sanitizing final media streams ===") is None
+    assert say("frame=  881 fps=110") is None
+
+
 def test_render_settings_payload_omits_selection_when_not_given():
     payload = batch_shorts.render_settings_payload({})
     assert "source_video" not in payload

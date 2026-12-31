@@ -37,7 +37,7 @@ def test_standard_filter_uses_active_picture_before_blurred_split():
 
     assert "crop=1440:1080:240:0" in chain
     assert chain.index("crop=1440:1080:240:0") < chain.index("split=2")
-    assert "gblur=sigma=25.00" in chain
+    assert "gblur=sigma=6.25" in chain
     assert "overlay=0:555[recap_out]" in chain
 
 
@@ -66,7 +66,7 @@ def test_standard_render_base_video_maps_shared_portrait_output(monkeypatch, tmp
     assert "-filter_complex" in command
     assert "-vf" not in command
     assert command[command.index("-map") + 1] == "[standard_out]"
-    assert "gblur=sigma=25.00" in command[command.index("-filter_complex") + 1]
+    assert "gblur=sigma=6.25" in command[command.index("-filter_complex") + 1]
     assert settings["content_width"] == 1080
     assert settings["content_height"] == 1920
 
@@ -87,7 +87,7 @@ def test_standard_render_base_video_applies_duration_preserving_pitch(monkeypatc
     )
 
 
-def test_standard_final_speed_applies_matching_video_and_audio_tempo(monkeypatch, tmp_path):
+def test_standard_final_speed_brings_the_sound_up_to_the_picture(monkeypatch, tmp_path):
     commands = []
     final_path = tmp_path / "short.mp4"
     final_path.write_bytes(b"input")
@@ -102,6 +102,6 @@ def test_standard_final_speed_applies_matching_video_and_audio_tempo(monkeypatch
     render.apply_standard_video_speed(1.5)
 
     command = commands[0]
-    assert command[command.index("-vf") + 1] == "setpts=PTS/1.500000"
+    assert command[command.index("-c:v") + 1] == "copy"  # the picture is already sped up
     assert command[command.index("-af") + 1] == "atempo=1.500000"
     assert final_path.read_bytes() == b"transformed"

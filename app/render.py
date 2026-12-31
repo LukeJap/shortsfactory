@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 from pipeline_paths import WORK_DIR
+from encode_settings import IN_BETWEEN
 from safe_io import read_json_required as load_json, write_text_atomic
 
 try:
@@ -921,15 +922,7 @@ def render_base_video(
         "-c:v",
         "libx264",
 
-        # This encode's output gets re-cut/re-encoded again by at least
-        # one later stage before delivery, so the better rate-distortion
-        # optimization "medium" buys is wasted here. The final delivery
-        # encode uses the same CRF after captions and emoji are combined.
-        "-preset",
-        "veryfast",
-
-        "-crf",
-        "20",
+        *IN_BETWEEN,
 
         "-c:a",
         "aac",
@@ -1304,6 +1297,7 @@ def burn_captions() -> None:
 
 def add_emoji_overlay(
     title_ass_path: Path | None = None,
+    playback_speed: object = 1.0,
 ) -> None:
 
     print()
@@ -1332,6 +1326,9 @@ def add_emoji_overlay(
     ]
     if title_ass_path is not None:
         command.extend(["--title", path_for_command(title_ass_path)])
+    speed = coerce_standard_video_speed(playback_speed)
+    if abs(speed - 1.0) > 1e-9:
+        command.extend(["--speed", f"{speed:.6f}"])
     run_command(command)
 
 
@@ -1375,7 +1372,7 @@ def add_sound_effects() -> None:
 
 
 def apply_standard_video_speed(playback_speed: object) -> None:
-    """Apply Standard's final playback-rate transform after timed overlays."""
+    """Speed the sound up to match the picture, which STEP 9 already sped up."""
 
     speed = coerce_standard_video_speed(playback_speed)
     if abs(speed - 1.0) < 1e-9:
@@ -1392,8 +1389,7 @@ def apply_standard_video_speed(playback_speed: object) -> None:
     command = [
         "ffmpeg", "-y", "-i", str(CAPTION_OUTPUT_PATH),
         "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
-        "-vf", f"setpts=PTS/{speed:.6f}",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+        "-c:v", "copy",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
     ]
     tempo_filter = build_standard_audio_tempo_filter(speed)
@@ -1893,7 +1889,7 @@ def main() -> int:
     # Full-color emoji graphics
     # --------------------------------------------------------
 
-    add_emoji_overlay(title_ass_path)
+    add_emoji_overlay(title_ass_path, standard_video_speed)
 
     # --------------------------------------------------------
     # STEP 10

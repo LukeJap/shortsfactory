@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -34,6 +37,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--end", type=float, required=True)
     parser.add_argument("--scene-plan", default="")
     parser.add_argument("--output", required=True)
+    parser.add_argument(
+        "--band",
+        type=float,
+        nargs=2,
+        default=(0.0, 1.0),
+        help="Top and bottom of the sharp picture, as fractions of the height.",
+    )
 
     return parser.parse_args()
 
@@ -185,6 +195,7 @@ def analyze_shots(
     absolute_start: float,
     absolute_end: float,
     boundaries: list[float],
+    band: tuple[float, float] = (0.0, 1.0),
 ) -> list[dict[str, Any]]:
 
     try:
@@ -199,10 +210,24 @@ def analyze_shots(
         / "haarcascade_frontalface_default.xml"
     )
 
-    detector = cv2.CascadeClassifier(str(cascade_path))
-
-    if detector.empty():
+    if cv2.CascadeClassifier(str(cascade_path)).empty():
         raise RuntimeError("OpenCV face detector could not be loaded.")
+
+    # Finding faces is nearly all of the work, so every core gets its own frame.
+    own = threading.local()
+
+    def find_faces(picture: Any) -> Any:
+        if not hasattr(own, "detector"):
+            own.detector = cv2.CascadeClassifier(str(cascade_path))
+        return own.detector.detectMultiScale(
+            picture,
+            scaleFactor=1.12,
+            minNeighbors=5,
+            minSize=(MIN_FACE_SIZE, MIN_FACE_SIZE),
+        )
+
+    cv2.setNumThreads(1)
+    workers = ThreadPoolExecutor(os.cpu_count() or 4)
 
     capture = cv2.VideoCapture(str(video_path))
 
@@ -251,6 +276,8 @@ def analyze_shots(
             detected_samples = 0
             valid_samples = 0
 
+            searches = []
+
             for local_time in sample_times:
 
                 ok, frame = frames.read(absolute_start + local_time)
@@ -283,12 +310,14 @@ def analyze_shots(
                 else:
                     detection_frame = gray
 
-                faces = detector.detectMultiScale(
-                    detection_frame,
-                    scaleFactor=1.12,
-                    minNeighbors=5,
-                    minSize=(MIN_FACE_SIZE, MIN_FACE_SIZE),
-                )
+                # Only the sharp picture: the blur above and below holds no faces.
+                detect_h, detect_w = detection_frame.shape[:2]
+                top, bottom = (round(edge * detect_h) for edge in band)
+                searches.append(workers.submit(find_faces, detection_frame[top:bottom]))
+
+            for search in searches:
+
+                faces = search.result()
 
                 face_counts.append(int(len(faces)))
 
@@ -306,8 +335,6 @@ def analyze_shots(
                     int(value)
                     for value in largest
                 ]
-
-                detect_h, detect_w = detection_frame.shape[:2]
 
                 height_ratios.append(
                     face_h / max(1, detect_h)
@@ -341,6 +368,7 @@ def analyze_shots(
             )
 
     finally:
+        workers.shutdown()
         capture.release()
 
     return shots
@@ -384,6 +412,7 @@ def main() -> int:
             start,
             end,
             boundaries,
+            tuple(args.band),
         )
     except RuntimeError as exc:
         print(f"WARNING: {exc}", flush=True)
