@@ -17,6 +17,11 @@ needs it and stopped when the window closes, unless it was already running
 (`app/ollama_server.py`). The Recap narrator works the same way
 (`app/narrator_server.py`, http://localhost:5005, log in `output/logs/narrator.log`).
 
+Transcripts: `app/fast_listener.py` (faster-whisper, large-v3-turbo, NVIDIA card,
+1 to 2 minutes an episode) with openai-whisper on the processor as the fallback (24 min).
+Its word times are corrected in `fix_times`; cuts and captions depend on them.
+Spots with a voice but no words are heard twice, or a shout gets cut as a pause.
+
 Use the Orpheus venv for Orpheus, the project `.venv` for everything else.
 
 ## Branch / commit rules

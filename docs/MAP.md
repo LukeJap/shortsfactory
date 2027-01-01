@@ -6,7 +6,7 @@ Codex, then Claude), directed by Luke.
 
 ## How a Short gets made
 
-1. **You open an episode.** The app listens to it once and keeps the words (`subtitles.py`).
+1. **You open an episode.** The app listens to it once and keeps the words (`subtitles.py`). `fast_listener.py` does it on the graphics card, in a minute or two.
 2. **It finds clips.** Ollama scores moments all through the episode (`analyze.py`).
 3. **You pick one and edit it.** Everything you change is saved per episode (`project_store.py`).
 4. **You export.** `render.py` runs these steps in order, each one its own file:

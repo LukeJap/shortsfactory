@@ -38,6 +38,8 @@ settings) are authoritative and survive regeneration.
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
 .\.venv\Scripts\pip install -r requirements-dev.txt   # for running tests
+.\.venv\Scripts\pip install -r requirements-graphics-card.txt   # NVIDIA card only: much faster transcripts
+.\.venv\Scripts\hf download dropbox-dash/faster-whisper-large-v3-turbo   # the speech model for it
 
 ollama pull llama3.1:8b
 ollama pull gemma4:e4b      # titles and descriptions; without it llama3.1 writes them

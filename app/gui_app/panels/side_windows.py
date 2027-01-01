@@ -43,7 +43,8 @@ def build_settings(win) -> QDialog:
             label("Settings", "Heading"),
             setting("Look", "", holder),
             setting(
-                "Listening", "How carefully it writes down what is said. Accurate is slower",
+                "Listening", "How carefully it writes down what is said. "
+                "With an NVIDIA graphics card it is always careful and quick.",
                 win.transcription_quality_combo,
             ),
             row(None, button("Done", "Primary", dialog.accept)),

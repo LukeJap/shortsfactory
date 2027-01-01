@@ -246,6 +246,8 @@ def source_fingerprint(
         "content_sha256": content_sha256(
             video_path
         ),
+        # What was asked for, not what did it: a transcript made on the graphics
+        # card is kept under the same name, so older ones are still found.
         "engine": "openai-whisper",
         "quality": normalize_quality(
             quality
@@ -964,6 +966,15 @@ def transcribe(
     model_name: str,
 ) -> dict[str, Any]:
 
+    raw_segments, heard_by = listen_on_the_card(
+        video_path
+    )
+
+    if raw_segments is not None:
+        return transcript_of(
+            video_path, identity, quality, raw_segments, *heard_by
+        )
+
     import whisper
 
     print(
@@ -1002,6 +1013,47 @@ def transcribe(
 
         raw_segments = []
 
+    return transcript_of(
+        video_path, identity, quality, raw_segments, "openai-whisper", model_name
+    )
+
+
+def listen_on_the_card(
+    video_path: Path,
+) -> tuple[list[dict[str, Any]] | None, tuple[str, str]]:
+    """Many times faster. None when this PC can't, so Whisper does it."""
+
+    import fast_listener
+
+    heard_by = ("faster-whisper", fast_listener.MODEL)
+
+    if os.environ.get("SHORTSFACTORY_WHISPER_MODEL", "").strip():
+        return None, heard_by  # someone asked for a certain Whisper model
+
+    print(
+        "Transcribing video with word-level timestamps on the graphics card...",
+        flush=True,
+    )
+
+    try:
+        return fast_listener.listen(video_path, LANGUAGE), heard_by
+    except Exception as exc:  # noqa: BLE001
+        print(
+            f"The graphics card can't be used ({exc}). Using the slower way.",
+            flush=True,
+        )
+        return None, heard_by
+
+
+def transcript_of(
+    video_path: Path,
+    identity: dict[str, Any],
+    quality: str,
+    raw_segments: list[dict[str, Any]],
+    engine: str,
+    model_name: str,
+) -> dict[str, Any]:
+
     segments, words = normalized_segments(
         raw_segments
     )
@@ -1011,25 +1063,17 @@ def transcribe(
         "source_video_path": str(
             video_path.resolve()
         ),
-        "engine": "openai-whisper",
+        "engine": engine,
         "quality": normalize_quality(
             quality
         ),
         "model": model_name,
-        "language": str(
-            result.get(
-                "language",
-                LANGUAGE,
-            )
-            or LANGUAGE
+        "language": LANGUAGE,
+        "text": " ".join(
+            segment["text"]
+            for segment in segments
+            if segment["text"]
         ),
-        "text": str(
-            result.get(
-                "text",
-                "",
-            )
-            or ""
-        ).strip(),
         "word_count": len(
             words
         ),
